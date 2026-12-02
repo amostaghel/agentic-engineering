@@ -72,6 +72,7 @@ footer i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-ri
 </main>
 <footer id="legend"></footer>
 
+<script>/*ELK_START*//*ELK_END*/</script>
 <script>
 const MODEL = /*MODEL_START*/{"version":"1","name":"Empty model","elements":[],"relationships":[]}/*MODEL_END*/;
 
@@ -143,7 +144,7 @@ function computeView(focus) {
 
 // ---------- layout ----------
 const W = 230, H = 118, GX = 70, GY = 120, PAD = 30;
-function layout(view) {
+function layoutSimple(view) {
   const { nodes, inside, edges, focus } = view;
   const pos = new Map();
   const ins = nodes.filter(n => inside.has(n));
@@ -199,6 +200,75 @@ function layout(view) {
     boundary = { x: Math.min(...xs) - PAD, y: Math.min(...ys) - PAD - 14, w: Math.max(...xs) + W - Math.min(...xs) + PAD * 2, h: Math.max(...ys) + H - Math.min(...ys) + PAD * 2 + 14 };
   }
   return { pos, boundary };
+}
+
+
+// ---------- ELK layout (falls back to layoutSimple when elk.bundled.js is not inlined) ----------
+function labelInfo(e) {
+  const first = e.rels[0];
+  const more = e.rels.length > 1 ? ` (+${e.rels.length - 1} more)` : '';
+  const l1 = wrap(first.description + more, 30, 2);
+  const l2 = first.technology ? `[${first.technology}]` : '';
+  const lines = [...l1, ...(l2 ? [l2] : [])];
+  return { lines, l1len: l1.length, w: Math.max(...lines.map(l => l.length)) * 6.2 + 12, h: lines.length * 13 + 6 };
+}
+let elkInstance = null;
+async function layoutElk(view) {
+  if (typeof ELK === 'undefined') return null;
+  if (!elkInstance) elkInstance = new ELK();
+  const mk = id => ({ id, width: W, height: H });
+  const insideNodes = view.nodes.filter(n => view.inside.has(n)).map(mk);
+  const outsideNodes = view.nodes.filter(n => !view.inside.has(n)).map(mk);
+  const children = [];
+  if (view.focus && insideNodes.length) {
+    children.push({ id: '__boundary', layoutOptions: { 'elk.padding': '[top=54,left=32,bottom=32,right=32]' }, children: insideNodes });
+  } else children.push(...insideNodes);
+  children.push(...outsideNodes);
+  const edges = view.edges.map((e, i) => {
+    const li = labelInfo(e);
+    return { id: 'e' + i, sources: [e.a], targets: [e.b], labels: [{ id: 'l' + i, text: li.lines.join(' '), width: li.w, height: li.h }] };
+  });
+  const graph = {
+    id: 'root',
+    layoutOptions: {
+      'elk.algorithm': 'layered', 'elk.direction': 'DOWN', 'elk.hierarchyHandling': 'INCLUDE_CHILDREN',
+      'elk.edgeRouting': 'ORTHOGONAL', 'elk.layered.spacing.nodeNodeBetweenLayers': '80', 'elk.spacing.nodeNode': '56',
+      'elk.layered.spacing.edgeNodeBetweenLayers': '24', 'elk.spacing.edgeLabel': '6', 'elk.spacing.edgeNode': '24',
+      'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES', 'elk.layered.nodePlacement.strategy': 'NETWORK_SIMPLEX',
+      'elk.json.edgeCoords': 'ROOT', 'elk.json.shapeCoords': 'ROOT'
+    },
+    children, edges
+  };
+  const res = await elkInstance.layout(graph);
+  const pos = new Map(); let boundary = null;
+  (function walk(list) {
+    (list || []).forEach(n => {
+      if (n.id === '__boundary') boundary = { x: n.x, y: n.y, w: n.width, h: n.height };
+      else pos.set(n.id, { x: n.x, y: n.y });
+      walk(n.children);
+    });
+  })(res.children);
+  const routes = new Map();
+  (res.edges || []).forEach(re => {
+    const i = Number(re.id.slice(1)), sec = re.sections && re.sections[0];
+    if (!sec) return;
+    const points = [sec.startPoint, ...(sec.bendPoints || []), sec.endPoint];
+    const lb = re.labels && re.labels[0];
+    routes.set(i, { points, label: lb ? { x: lb.x, y: lb.y } : { x: (points[0].x + points[points.length - 1].x) / 2, y: (points[0].y + points[points.length - 1].y) / 2 } });
+  });
+  return { pos, boundary, routes };
+}
+function roundedPath(pts, r) {
+  let d = `M${pts[0].x},${pts[0].y}`;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const a = pts[i - 1], b = pts[i], c = pts[i + 1];
+    const l1 = Math.hypot(b.x - a.x, b.y - a.y), l2 = Math.hypot(c.x - b.x, c.y - b.y);
+    const rr = Math.min(r, l1 / 2, l2 / 2);
+    if (rr < 1) { d += ` L${b.x},${b.y}`; continue; }
+    d += ` L${b.x + (a.x - b.x) / l1 * rr},${b.y + (a.y - b.y) / l1 * rr} Q${b.x},${b.y} ${b.x + (c.x - b.x) / l2 * rr},${b.y + (c.y - b.y) / l2 * rr}`;
+  }
+  const z = pts[pts.length - 1];
+  return d + ` L${z.x},${z.y}`;
 }
 
 // ---------- svg helpers ----------
@@ -294,12 +364,18 @@ function drawNode(parent, id, p, view) {
   return g;
 }
 
-function render() {
+let renderToken = 0;
+async function render() {
+  const my = ++renderToken;
   cur = parseHash();
   const view = computeView(cur.focus);
   // drillable: nodes that have children (any visible node can be opened)
   view.drillable = new Set(view.nodes);
-  const { pos, boundary } = layout(view);
+  let L = null;
+  try { L = await layoutElk(view); } catch (err) { console.warn('ELK layout failed, using simple layout', err); }
+  if (my !== renderToken) return; // a newer render started while ELK was working
+  if (!L) L = layoutSimple(view);
+  const { pos, boundary } = L;
   const t = T();
   svg.innerHTML = '';
   const defs = el('defs', {}, svg);
@@ -316,28 +392,31 @@ function render() {
   const gEdges = el('g', {}, gAll), gNodes = el('g', {}, gAll), gLabels = el('g', {}, gAll);
   const pairs = new Set(view.edges.map(e => e.a + '|' + e.b));
   const edgeEls = [];
-  view.edges.forEach(e => {
-    const pa = pos.get(e.a), pb = pos.get(e.b);
-    const ca = { x: pa.x + W / 2, y: pa.y + H / 2 }, cb = { x: pb.x + W / 2, y: pb.y + H / 2 };
-    const mx = (ca.x + cb.x) / 2, my = (ca.y + cb.y) / 2;
-    let off = 0;
-    if (pairs.has(e.b + '|' + e.a)) off = e.a < e.b ? 26 : -26;
-    if (Math.abs(ca.y - cb.y) < 5) off += 55;
-    const dx = cb.x - ca.x, dy = cb.y - ca.y, len = Math.hypot(dx, dy) || 1;
-    const c = { x: mx + (-dy / len) * off, y: my + (dx / len) * off };
-    const s = clip(pa, c.x, c.y), d = clip(pb, c.x, c.y);
+  view.edges.forEach((e, i) => {
+    const li = labelInfo(e);
+    const route = L.routes && L.routes.get(i);
+    let d, lx, ly;
+    if (route) {
+      d = roundedPath(route.points, 8);
+      lx = route.label.x + li.w / 2; ly = route.label.y + li.h / 2;
+    } else {
+      const pa = pos.get(e.a), pb = pos.get(e.b);
+      const ca = { x: pa.x + W / 2, y: pa.y + H / 2 }, cb = { x: pb.x + W / 2, y: pb.y + H / 2 };
+      let off = 0;
+      if (pairs.has(e.b + '|' + e.a)) off = e.a < e.b ? 26 : -26;
+      if (Math.abs(ca.y - cb.y) < 5) off += 55;
+      const dx = cb.x - ca.x, dy = cb.y - ca.y, len = Math.hypot(dx, dy) || 1;
+      const c = { x: (ca.x + cb.x) / 2 + (-dy / len) * off, y: (ca.y + cb.y) / 2 + (dx / len) * off };
+      const s0 = clip(pa, c.x, c.y), d0 = clip(pb, c.x, c.y);
+      d = `M${s0.x},${s0.y} Q${c.x},${c.y} ${d0.x},${d0.y}`;
+      lx = 0.25 * s0.x + 0.5 * c.x + 0.25 * d0.x; ly = 0.25 * s0.y + 0.5 * c.y + 0.25 * d0.y;
+    }
     const unc = e.rels.some(isUncertain);
-    const path = el('path', { d: `M${s.x},${s.y} Q${c.x},${c.y} ${d.x},${d.y}`, fill: 'none', stroke: t.edge, 'stroke-width': 1.6, 'marker-end': 'url(#arrow)', 'stroke-dasharray': unc ? '6 4' : '' }, gEdges);
-    const lx = 0.25 * s.x + 0.5 * c.x + 0.25 * d.x, ly = 0.25 * s.y + 0.5 * c.y + 0.25 * d.y;
-    const first = e.rels[0];
-    const more = e.rels.length > 1 ? ` (+${e.rels.length - 1} more)` : '';
-    const l1 = wrap(first.description + more, 30, 2);
-    const l2 = first.technology ? `[${first.technology}]` : '';
-    const lines = [...l1, ...(l2 ? [l2] : [])];
-    const bw = Math.max(...lines.map(l => l.length)) * 6.2 + 12, bh = lines.length * 13 + 6;
+    const path = el('path', { d, fill: 'none', stroke: t.edge, 'stroke-width': 1.6, 'marker-end': 'url(#arrow)', 'stroke-dasharray': unc ? '6 4' : '' }, gEdges);
+    const bw = li.w, bh = li.h;
     const lg = el('g', { transform: `translate(${lx},${ly})`, style: 'cursor:help' }, gLabels);
     el('rect', { x: -bw / 2, y: -bh / 2, width: bw, height: bh, rx: 4, fill: t.label, opacity: .92 }, lg);
-    lines.forEach((l, i) => el('text', { x: 0, y: -bh / 2 + 13 + i * 13 - 2, 'text-anchor': 'middle', 'font-size': 11, 'font-family': 'system-ui,sans-serif', fill: t.labelText, 'font-style': i >= l1.length ? 'italic' : 'normal' }, lg, l));
+    li.lines.forEach((l, k) => el('text', { x: 0, y: -bh / 2 + 13 + k * 13 - 2, 'text-anchor': 'middle', 'font-size': 11, 'font-family': 'system-ui,sans-serif', fill: t.labelText, 'font-style': k >= li.l1len ? 'italic' : 'normal' }, lg, l));
     el('title', {}, lg, e.rels.map(r => `${els.get(r.from).name} → ${els.get(r.to).name}: ${r.description}${r.technology ? ' [' + r.technology + ']' : ''}`).join('\n'));
     edgeEls.push({ e, path, lg });
   });
@@ -347,6 +426,7 @@ function render() {
   // content box
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   pos.forEach(p => { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y - 20); x1 = Math.max(x1, p.x + W); y1 = Math.max(y1, p.y + H); });
+  if (L.routes) L.routes.forEach(r => r.points.forEach(q => { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y); }));
   if (boundary) { x0 = Math.min(x0, boundary.x); y0 = Math.min(y0, boundary.y); x1 = Math.max(x1, boundary.x + boundary.w); y1 = Math.max(y1, boundary.y + boundary.h); }
   if (!view.nodes.length) {
     x0 = 0; y0 = 0; x1 = 600; y1 = 200;

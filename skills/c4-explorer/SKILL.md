@@ -7,7 +7,7 @@ description: Build an interactive, click-through C4 architecture model of a code
 
 You build **one** C4 model, `c4-model.json`, and generate every view from it. The user then explores the levels by clicking through an offline HTML viewer. Mermaid and Structurizr DSL are exports of the same model, never hand-written separately.
 
-Scripts live in `scripts/` beside this file (use this skill's base directory path). They need only `python3` (standard library).
+Scripts live in `scripts/` beside this file (use this skill's base directory path). They need only Python 3 (standard library). Use whichever of `python3`, `python` or `py -3` exists (Windows often has only `python` or `py`); if none does, tell the user to install Python 3 and stop. The commands below are written with `python3`.
 
 ## Output (in the user's repo)
 

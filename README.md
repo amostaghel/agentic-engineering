@@ -34,6 +34,8 @@ python3 -I skills/c4-explorer/scripts/validate_model.py tests/fixtures/sample-mo
 python3 -I skills/c4-explorer/scripts/build_viewer.py tests/fixtures/sample-model.json -o /tmp/index.html
 ```
 
-Known limits: the built-in layout is simple (layered); edges can cross boxes in dense views, a good reason to swap in elkjs later. Mermaid's C4 syntax is experimental upstream. Code-level elements are skipped in the Structurizr export.
+Layout uses elkjs (layered, orthogonal edge routing), inlined into each `index.html` (~1.6 MB); `--no-elk` builds a small file with a simpler fallback layout. elkjs is EPL-2.0, see `THIRD_PARTY_NOTICES.md`.
 
-See `ATTRIBUTION.md` for the projects whose ideas informed the skill.
+Known limits: Mermaid's C4 syntax is experimental upstream; code-level elements are skipped in the Structurizr export; edge labels sit near, not on, their arrows in dense views.
+
+See `ATTRIBUTION.md` and `THIRD_PARTY_NOTICES.md` for the projects whose ideas informed the skill.

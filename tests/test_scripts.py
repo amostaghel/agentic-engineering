@@ -87,7 +87,8 @@ class ExportTests(unittest.TestCase):
             out = os.path.join(d, "d.md")
             r = run("export_mermaid.py", FIXTURE, "-o", out)
             self.assertEqual(r.returncode, 0, r.stderr)
-            text = open(out, encoding="utf-8").read()
+            with open(out, encoding="utf-8") as f:
+                text = f.read()
             for needle in ("C4Context", "C4Container", "C4Component", "System_Boundary(bookshelf_b", "ContainerDb(db", "System_Ext(mailer"):
                 self.assertIn(needle, text)
             self.assertEqual(text.count("```mermaid"), 3)
@@ -97,7 +98,8 @@ class ExportTests(unittest.TestCase):
             out = os.path.join(d, "w.dsl")
             r = run("export_structurizr.py", FIXTURE, "-o", out)
             self.assertEqual(r.returncode, 0, r.stderr)
-            text = open(out, encoding="utf-8").read()
+            with open(out, encoding="utf-8") as f:
+                text = f.read()
             self.assertEqual(text.count("{"), text.count("}"))
             for needle in ("workspace ", "softwareSystem", "component ", "reader -> web", "systemContext bookshelf", "component api", "Code-level elements not exported"):
                 self.assertIn(needle, text)
@@ -107,13 +109,27 @@ class ExportTests(unittest.TestCase):
         m["elements"][0]["description"] = "</script><b>x</b>"
         with tempfile.TemporaryDirectory() as d:
             src, out = os.path.join(d, "m.json"), os.path.join(d, "i.html")
-            json.dump(m, open(src, "w", encoding="utf-8"))
-            r = run("build_viewer.py", src, "-o", out, "--root", d)
+            with open(src, "w", encoding="utf-8") as f:
+                json.dump(m, f)
+            r = run("build_viewer.py", src, "-o", out, "--root", d, "--no-elk")
             self.assertEqual(r.returncode, 0, r.stderr)
-            html = open(out, encoding="utf-8").read()
+            with open(out, encoding="utf-8") as f:
+                html = f.read()
             self.assertIn('"name": "Bookshelf"', html)
             self.assertNotIn("</script><b>", html)
-            self.assertEqual(html.count("</script>"), 1)
+            self.assertEqual(html.count("</script>"), 2)  # ELK slot + app script
+            self.assertNotIn("EPL-2.0", html)
+
+    def test_viewer_inlines_elk_with_license_notice(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "i.html")
+            r = run("build_viewer.py", FIXTURE, "-o", out, "--root", d)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(out, encoding="utf-8") as f:
+                html = f.read()
+            self.assertIn("Eclipse Public License 2.0", html)
+            self.assertGreater(len(html), 1_000_000)
+            self.assertEqual(html.count("</script>"), 2)
 
 
 if __name__ == "__main__":
