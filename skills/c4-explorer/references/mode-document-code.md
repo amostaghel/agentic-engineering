@@ -39,24 +39,21 @@ Repo shape hints:
 
 Group by responsibility, not by folder. Name them from the domain (`Loan Service`), not the file. Aim for 4-12 per container.
 
-## 6. Code level (comprehensive, required for every component)
+## 6. Code level: complete, generated from the files each component owns
 
-The viewer opens a component only if it has `code` children, and a code view with two or three boxes tells the reader almost nothing. Cover each component properly, and take every line number from the scanner, never from memory.
+There is **no cap**. The goal is a complete picture of the codebase, so you decide *which files belong to which component* and a script generates every code element, with exact lines. Do not pick symbols by hand.
 
-1. List the component's files, then run the scanner on exactly those files:
-   `python3 -I scripts/scan_symbols.py <files or folder> --root "$PWD" --exported-only`
-   (drop `--exported-only` for small components; add `--summary` first to see which files are big).
-2. Create one `code` element for **every exported function, class, route/handler and key type that does real work**. Skip trivial types, one-line getters and pure re-exports. Target **6-20 per component**.
-   - `name`: exactly as in the code (`createLoan()`, `LoanService`, `POST /chat`).
-   - `description`: one sentence on what it does and why it matters, not a restatement of the name.
-   - `evidence`: the scanner's `file:line` for that symbol.
-   - Routes from the scanner (`route` rows) become code elements named `GET /path`; mention the handler in the description.
-3. If a component has more than about 20 candidates, group closely related small functions into one element named for the feature or file (line of the first), say how many it stands for in the description, and keep the entry points and public API as individual elements.
-4. **Add code-level relationships** for calls you actually saw, citing the call line:
-   - between code elements in the same component (`handler` → `validatePayload`);
-   - from a code element to something in another component, container or system (`createLoan()` → the database, `sendReminder()` → the email provider). These roll up automatically to the higher levels, so when you add them, drop the equivalent component-level relationship instead of keeping both.
-   - Aim for at least one relationship on every code element that has one; entry points should show what they call.
-5. Re-run the validator: it warns on components with fewer than 3 code elements.
+1. **Assign every source file to exactly one component.** Add a `files` list (paths or globs relative to the repo root; `**` works) to each component in `c4-model.json`:
+   `"files": ["src/services/messaging/**", "src/routes/api/stripe.ts"]`, optionally `"files_exclude": [...]`.
+   If some files fit nowhere, create a component for them (for example "Shared utilities"). Never leave files out: coverage is how completeness is measured.
+2. **Generate the code level:**
+   `python3 -I scripts/generate_code_level.py docs/architecture/c4/c4-model.json --root "$PWD" --scan <source folders>`
+   It creates one `code` element for every function, method, class, type, route and exported constant, grouped by file, with the exact `file:line` and the doc-comment as description. Re-running replaces earlier generated elements and keeps hand-written ones.
+3. **Read the coverage report** it prints (files owned vs total, biggest unassigned folders). Adjust `files` and add components until about 95% or more of the real source files are owned. What remains unassigned should be only things that are not source you wrote (generated code, vendored files, config).
+4. **Extras by hand (optional):** add code-level relationships for important flows you actually traced, citing the call line. A call finder will generate these in bulk later. If you add a cross-component one, drop the equivalent component-level relationship so arrows are not duplicated.
+5. Re-run the validator.
+
+The viewer handles very large components itself (compact boxes grouped into a frame per file), so do not split components just to keep them small. Split them only when they mix unrelated responsibilities.
 
 ## 7. Present, then write
 

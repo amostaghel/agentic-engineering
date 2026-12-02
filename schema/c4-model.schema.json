@@ -4,36 +4,130 @@
   "title": "C4 Explorer model",
   "description": "One flat C4 model. Every view (context, container, component, code) is derived from it; relationships between parents are rolled up from child relationships.",
   "type": "object",
-  "required": ["version", "name", "elements", "relationships"],
+  "required": [
+    "version",
+    "name",
+    "elements",
+    "relationships"
+  ],
   "properties": {
-    "version": { "const": "1" },
-    "name": { "type": "string" },
-    "description": { "type": "string" },
-    "generatedAt": { "type": "string" },
+    "version": {
+      "const": "1"
+    },
+    "name": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "generatedAt": {
+      "type": "string"
+    },
     "elements": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["id", "type", "name"],
+        "required": [
+          "id",
+          "type",
+          "name"
+        ],
         "properties": {
-          "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
-          "type": { "enum": ["person", "system", "container", "component", "code"] },
-          "parent": { "type": "string", "description": "id of the enclosing element. Omit for person/system. container->system, component->container, code->component." },
-          "name": { "type": "string" },
-          "description": { "type": "string" },
-          "technology": { "type": "string" },
-          "external": { "type": "boolean", "description": "Not owned/deployed by us (see evidence rules)." },
-          "shape": { "enum": ["box", "database", "queue", "webapp", "mobile", "person"] },
-          "tags": { "type": "array", "items": { "type": "string" } },
-          "status": { "enum": ["observed", "inferred"] },
-          "assumption": { "type": "boolean" },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "type": {
+            "enum": [
+              "person",
+              "system",
+              "container",
+              "component",
+              "code"
+            ]
+          },
+          "parent": {
+            "type": "string",
+            "description": "id of the enclosing element. Omit for person/system. container->system, component->container, code->component."
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "technology": {
+            "type": "string"
+          },
+          "external": {
+            "type": "boolean",
+            "description": "Not owned/deployed by us (see evidence rules)."
+          },
+          "shape": {
+            "enum": [
+              "box",
+              "database",
+              "queue",
+              "webapp",
+              "mobile",
+              "person"
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "enum": [
+              "observed",
+              "inferred"
+            ]
+          },
+          "assumption": {
+            "type": "boolean"
+          },
           "evidence": {
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["file"],
-              "properties": { "file": { "type": "string" }, "line": { "type": "integer", "minimum": 1 }, "note": { "type": "string" } }
+              "required": [
+                "file"
+              ],
+              "properties": {
+                "file": {
+                  "type": "string"
+                },
+                "line": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "note": {
+                  "type": "string"
+                }
+              }
             }
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Components: globs of owned source files (relative to repo root)."
+          },
+          "files_exclude": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "group": {
+            "type": "string",
+            "description": "Code elements: the file the element lives in."
+          },
+          "exported": {
+            "type": "boolean"
           }
         }
       }
@@ -42,17 +136,61 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["from", "to", "description"],
+        "required": [
+          "from",
+          "to",
+          "description"
+        ],
         "properties": {
-          "from": { "type": "string" },
-          "to": { "type": "string" },
-          "description": { "type": "string", "description": "A verb phrase. Bare 'Uses'/'Calls'/'Reads' is rejected." },
-          "technology": { "type": "string", "description": "Protocol or mechanism, e.g. HTTPS/JSON, SQL, AMQP." },
-          "status": { "enum": ["observed", "inferred"] },
-          "assumption": { "type": "boolean" },
-          "evidence": { "type": "array", "items": { "type": "object", "required": ["file"], "properties": { "file": { "type": "string" }, "line": { "type": "integer" }, "note": { "type": "string" } } } }
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "description": "A verb phrase. Bare 'Uses'/'Calls'/'Reads' is rejected."
+          },
+          "technology": {
+            "type": "string",
+            "description": "Protocol or mechanism, e.g. HTTPS/JSON, SQL, AMQP."
+          },
+          "status": {
+            "enum": [
+              "observed",
+              "inferred"
+            ]
+          },
+          "assumption": {
+            "type": "boolean"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "file"
+              ],
+              "properties": {
+                "file": {
+                  "type": "string"
+                },
+                "line": {
+                  "type": "integer"
+                },
+                "note": {
+                  "type": "string"
+                }
+              }
+            }
+          }
         }
       }
+    },
+    "coverage": {
+      "type": "object",
+      "description": "Written by generate_code_level.py."
     }
   }
 }

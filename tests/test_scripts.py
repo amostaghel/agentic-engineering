@@ -179,6 +179,86 @@ router.get('/loans/:id', handler);
             self.assertEqual(files, {"src/a.ts"})
 
 
+class GeneratorTests(unittest.TestCase):
+    def make_repo(self, d):
+        files = {
+            "src/svc/loans.ts": "/** Creates a loan. */\nexport function createLoan() {}\nexport function returnLoan() {}\nfunction helper() {}\n",
+            "src/svc/legacy/old.ts": "export function oldThing() {}\n",
+            "src/routes/api.ts": "router.get('/loans', h);\nexport const x = 1;\n",
+            "src/util/dates.ts": "export function todayUtc() {}\n",
+            "src/util/dates.test.ts": "export function t() {}\n",
+        }
+        for rel, text in files.items():
+            p = os.path.join(d, rel)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(text)
+
+    def model(self, d):
+        m = load()
+        m["elements"] = [e for e in m["elements"] if e["type"] != "code"]
+        m["relationships"] = [r for r in m["relationships"] if r["from"] not in {"loan_create", "loan_return", "loan_renew", "loan_validate", "repo_insert", "repo_close", "repo_open", "notify_due", "notify_build", "notify_sched", "login", "logout", "refresh"} and r["to"] not in {"loan_validate", "notify_due", "notify_build"}]
+        for e in m["elements"]:
+            if e["id"] == "loan_svc":
+                e["files"] = ["src/svc/**"]
+                e["files_exclude"] = ["src/svc/legacy/**"]
+            if e["id"] == "auth_ctrl":
+                e["files"] = ["src/routes/api.ts"]
+        path = os.path.join(d, "model.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(m, f)
+        return path
+
+    def test_generates_every_symbol_with_exact_lines_and_coverage(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.make_repo(d)
+            path = self.model(d)
+            r = run("generate_code_level.py", path, "--root", d, "--scan", "src")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(path, encoding="utf-8") as f:
+                m = json.load(f)
+            code = [e for e in m["elements"] if e["type"] == "code"]
+            names = {(e["parent"], e["name"], e["evidence"][0]["file"], e["evidence"][0]["line"]) for e in code}
+            self.assertIn(("loan_svc", "createLoan()", "src/svc/loans.ts", 2), names)
+            self.assertIn(("loan_svc", "returnLoan()", "src/svc/loans.ts", 3), names)
+            self.assertIn(("loan_svc", "helper()", "src/svc/loans.ts", 4), names)  # private ones too: complete, not curated
+            self.assertIn(("auth_ctrl", "GET /loans", "src/routes/api.ts", 1), names)
+            self.assertNotIn("oldThing()", {e["name"] for e in code})  # files_exclude honoured
+            self.assertEqual(next(e for e in code if e["name"] == "createLoan()")["description"], "Creates a loan.")
+            self.assertTrue(all("generated" in e["tags"] and e["group"] == e["evidence"][0]["file"] for e in code))
+            cov = m["coverage"]
+            self.assertEqual(cov["files_total"], 4)  # tests excluded, legacy file counted as unowned
+            self.assertEqual(cov["files_assigned"], 2)
+            self.assertEqual(cov["percent"], 50.0)
+            self.assertIn("src/util", cov["unassigned_by_folder"])
+            errors, _ = validate_model.validate(m)
+            self.assertEqual(errors, [])
+
+    def test_rerun_is_idempotent_and_keeps_hand_written_code(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.make_repo(d)
+            path = self.model(d)
+            self.assertEqual(run("generate_code_level.py", path, "--root", d, "--scan", "src").returncode, 0)
+            with open(path, encoding="utf-8") as f:
+                m = json.load(f)
+            m["elements"].append({"id": "hand", "type": "code", "parent": "loan_svc", "name": "manual()", "description": "kept", "status": "observed", "evidence": [{"file": "src/svc/loans.ts", "line": 2}]})
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(m, f)
+            first = sorted(e["id"] for e in m["elements"] if "generated" in (e.get("tags") or []))
+            self.assertEqual(run("generate_code_level.py", path, "--root", d, "--scan", "src").returncode, 0)
+            with open(path, encoding="utf-8") as f:
+                m2 = json.load(f)
+            self.assertEqual(sorted(e["id"] for e in m2["elements"] if "generated" in (e.get("tags") or [])), first)
+            self.assertIn("hand", {e["id"] for e in m2["elements"]})
+
+    def test_empty_scan_is_an_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = self.model(d)
+            r = run("generate_code_level.py", path, "--root", d, "--scan", "nowhere")
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("no source files", r.stderr)
+
+
 class ExportTests(unittest.TestCase):
     def test_mermaid(self):
         with tempfile.TemporaryDirectory() as d:

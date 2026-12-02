@@ -144,7 +144,9 @@ function computeView(focus) {
 }
 
 // ---------- layout ----------
-const W = 230, H = 118, GX = 70, GY = 120, PAD = 30;
+let W = 230, H = 118; // node size; shrinks in compact (very large) views
+const GX = 70, GY = 120, PAD = 30;
+const COMPACT_MIN = 36; // more code boxes than this switches to compact, file-grouped layout
 function layoutSimple(view) {
   const { nodes, inside, edges, focus } = view;
   const pos = new Map();
@@ -284,6 +286,68 @@ function roundedPath(pts, r) {
   return d + ` L${z.x},${z.y}`;
 }
 
+
+// ---------- compact layout for very large components: one frame per file, name-only boxes ----------
+async function layoutCompact(view) {
+  const inside = view.nodes.filter(n => view.inside.has(n));
+  const outside = view.nodes.filter(n => !view.inside.has(n));
+  const groups = new Map();
+  inside.forEach(id => { const e0 = els.get(id), g = e0.group || (e0.evidence && e0.evidence[0] && e0.evidence[0].file) || '(no file)'; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(id); });
+  const pos = new Map(), frames = [];
+  let useElk = typeof ELK !== 'undefined';
+  if (useElk) {
+    try {
+      if (!elkInstance) elkInstance = new ELK();
+      const gn = [...groups.entries()].map(([g, ids]) => ({
+        id: '__g:' + g,
+        layoutOptions: { 'elk.algorithm': 'rectpacking', 'elk.rectpacking.desiredAspectRatio': '2.4', 'elk.spacing.nodeNode': '8', 'elk.padding': '[top=26,left=10,bottom=10,right=10]' },
+        children: ids.map(id => ({ id, width: W, height: H }))
+      }));
+      const res = await elkInstance.layout({ id: 'root', layoutOptions: { 'elk.algorithm': 'rectpacking', 'elk.rectpacking.desiredAspectRatio': '1.8', 'elk.spacing.nodeNode': '26', 'elk.padding': '[top=0,left=0,bottom=0,right=0]', 'elk.json.shapeCoords': 'ROOT' }, children: gn });
+      (res.children || []).forEach(g => {
+        frames.push({ label: g.id.slice(4), x: g.x, y: g.y, w: g.width, h: g.height, n: (g.children || []).length });
+        (g.children || []).forEach(c => pos.set(c.id, { x: c.x, y: c.y }));
+      });
+    } catch (err) { console.warn('ELK compact layout failed, using plain grid', err); useElk = false; pos.clear(); frames.length = 0; }
+  }
+  if (!useElk) {
+    const cols = Math.max(4, Math.ceil(Math.sqrt(inside.length * 2)));
+    inside.forEach((id, i) => pos.set(id, { x: (i % cols) * (W + 10), y: Math.floor(i / cols) * (H + 10) }));
+  }
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  pos.forEach(p => { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x + W); y1 = Math.max(y1, p.y + H); });
+  frames.forEach(f => { x0 = Math.min(x0, f.x); y0 = Math.min(y0, f.y); x1 = Math.max(x1, f.x + f.w); y1 = Math.max(y1, f.y + f.h); });
+  if (!isFinite(x0)) { x0 = y0 = 0; x1 = y1 = 100; }
+  const boundary = { x: x0 - 30, y: y0 - 56, w: x1 - x0 + 60, h: y1 - y0 + 86 };
+  // neighbours outside the component: sources above, everything else below
+  const top = [], bottom = [];
+  outside.forEach(n => {
+    const toIn = view.edges.some(e => e.a === n && view.inside.has(e.b)), fromIn = view.edges.some(e => e.b === n && view.inside.has(e.a));
+    (toIn && !fromIn ? top : bottom).push(n);
+  });
+  const row = (list, y) => {
+    const per = 8;
+    list.forEach((id, i) => {
+      const r = Math.floor(i / per), inRow = Math.min(per, list.length - r * per), k = i % per;
+      pos.set(id, { x: boundary.x + boundary.w / 2 - (inRow * (W + 24) - 24) / 2 + k * (W + 24), y: y + r * (H + 24) * (y < boundary.y ? -1 : 1) });
+    });
+  };
+  row(top, boundary.y - 90 - H);
+  row(bottom, boundary.y + boundary.h + 90);
+  return { pos, boundary, groups: frames, routes: null };
+}
+function drawCompactNode(parent, id, p, view) {
+  const e = els.get(id);
+  const g = el('g', { class: 'node', 'data-id': id, transform: `translate(${p.x},${p.y})`, style: 'cursor:pointer' }, parent);
+  const fill = nodeFill(e), ink = nodeInk(e);
+  el('rect', { width: W, height: H, rx: 6, fill, stroke: 'rgba(0,0,0,.28)' }, g);
+  if (isUncertain(e)) el('rect', { x: 0, y: 0, width: 4, height: H, rx: 2, fill: '#f5b73b' }, g);
+  el('text', { x: W / 2, y: H / 2 + 4, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 600, fill: ink, 'pointer-events': 'none', 'font-family': FONT }, g, fitLine(e.name, W - 16, 12, 600));
+  const ev = e.evidence && e.evidence[0];
+  el('title', {}, g, `${e.name}${e.technology ? ' [' + e.technology + ']' : ''}\n${e.description || ''}${ev ? '\n' + ev.file + (ev.line ? ':' + ev.line : '') : ''}`);
+  g.addEventListener('click', () => { if (e.type !== 'code' && (kids.get(id) || []).length) go(id, null); else go(cur.focus, id); });
+  return g;
+}
 // ---------- svg helpers ----------
 const NS = 'http://www.w3.org/2000/svg';
 function el(name, attrs, parent, text) {
@@ -340,14 +404,27 @@ let vb = { x: 0, y: 0, w: 1000, h: 600 }, contentBox = { x: 0, y: 0, w: 1000, h:
 let cur = { focus: null, sel: null }, drawn = null;
 
 function setVB() { svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`); }
+// fit the whole view, or in a very large view zoom to the selected box
+function applyView() {
+  fit();
+  if (drawn && drawn.view.compact && cur.sel && drawn.pos && drawn.pos.has(cur.sel) && drawn.view.inside.has(cur.sel)) {
+    const r = svg.getBoundingClientRect(), p = drawn.pos.get(cur.sel), w = r.width / 0.95, h = r.height / 0.95;
+    vb = { x: p.x + W / 2 - w / 2, y: p.y + H / 2 - h / 2, w, h }; setVB();
+  }
+}
+let fitSize = '';
 function fit() {
-  const r = svg.getBoundingClientRect(); const m = 50;
-  let w = contentBox.w + m * 2, h = contentBox.h + m * 2;
-  const ar = r.width / Math.max(r.height, 1);
-  if (w / h < ar) w = h * ar; else h = w / ar;
-  const minW = r.width / 1.25; // do not blow tiny views up beyond 125%
-  if (w < minW) { h *= minW / w; w = minW; }
-  vb = { x: contentBox.x + contentBox.w / 2 - w / 2, y: contentBox.y + contentBox.h / 2 - h / 2, w, h };
+  // pixel margins: extra room at the top for the level title overlay
+  const r = svg.getBoundingClientRect(), mx = 40, mt = 84, mb = 40;
+  fitSize = r.width + 'x' + r.height;
+  const cw = Math.max(contentBox.w, 1), ch = Math.max(contentBox.h, 1);
+  const scale = Math.min((r.width - mx * 2) / cw, (r.height - mt - mb) / ch, 1.25);
+  const w = r.width / scale, h = r.height / scale;
+  vb = {
+    x: contentBox.x - (r.width - cw * scale) / 2 / scale,
+    y: contentBox.y - (mt + (r.height - mt - mb - ch * scale) / 2) / scale,
+    w, h
+  };
   setVB();
 }
 
@@ -356,6 +433,7 @@ function nodeFill(e) { return e.external && e.type !== 'person' ? FILL.external 
 function nodeInk(e) { return e.external && e.type !== 'person' ? INK.external : INK[e.type]; }
 
 function drawNode(parent, id, p, view) {
+  if (view.compact) return drawCompactNode(parent, id, p, view);
   const e = els.get(id);
   const g = el('g', { class: 'node', 'data-id': id, transform: `translate(${p.x},${p.y})`, style: 'cursor:pointer' }, parent);
   const fill = nodeFill(e), ink = nodeInk(e), shape = e.shape || (e.type === 'person' ? 'person' : 'box');
@@ -413,8 +491,11 @@ async function render() {
   const view = computeView(cur.focus);
   // drillable: nodes that have children (any visible node can be opened)
   view.drillable = new Set(view.nodes);
+  const insideCount = view.nodes.filter(n => view.inside.has(n)).length;
+  view.compact = !!cur.focus && insideCount > COMPACT_MIN;
+  W = view.compact ? 210 : 230; H = view.compact ? 30 : 118;
   let L = null;
-  try { L = await layoutElk(view); } catch (err) { console.warn('ELK layout failed, using simple layout', err); }
+  try { L = view.compact ? await layoutCompact(view) : await layoutElk(view); } catch (err) { console.warn('ELK layout failed, using simple layout', err); }
   if (my !== renderToken) return; // a newer render started while ELK was working
   if (!L) L = layoutSimple(view);
   const { pos, boundary } = L;
@@ -431,6 +512,10 @@ async function render() {
     el('text', { x: boundary.x + 14, y: boundary.y + 20, 'font-size': 13, 'font-weight': 700, fill: t.text, 'font-family': 'system-ui,sans-serif' }, gAll, `${f.name}`);
     el('text', { x: boundary.x + 14, y: boundary.y + 35, 'font-size': 11, fill: t.boundary, 'font-family': 'system-ui,sans-serif' }, gAll, `[${TYPE_LABEL[f.type]}${f.technology ? ': ' + f.technology : ''}]`);
   }
+  if (L.groups) L.groups.forEach(f => {
+    el('rect', { x: f.x, y: f.y, width: f.w, height: f.h, rx: 6, fill: t.label, opacity: .45, stroke: t.boundary, 'stroke-opacity': .5 }, gAll);
+    el('text', { x: f.x + 8, y: f.y + 17, 'font-size': 11, 'font-family': 'ui-monospace,Menlo,Consolas,monospace', fill: t.labelText }, gAll, fitLine(f.label.split('/').slice(-2).join('/') + `  (${f.n})`, f.w - 14, 11, 400));
+  });
   const gEdges = el('g', {}, gAll), gNodes = el('g', {}, gAll), gLabels = el('g', {}, gAll);
   const pairs = new Set(view.edges.map(e => e.a + '|' + e.b));
   const edgeEls = [];
@@ -476,9 +561,10 @@ async function render() {
     el('text', { x: 300, y: 100, 'text-anchor': 'middle', fill: t.text, 'font-size': 16, 'font-family': 'system-ui,sans-serif' }, gAll, `No deeper detail recorded for ${f}.`);
   }
   contentBox = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
-  drawn = { view, nodeEls, edgeEls };
+  drawn = { view, nodeEls, edgeEls, groups: L.groups || null, insideCount };
   applyHighlight();
-  fit();
+  drawn.pos = pos;
+  applyView();
   renderChrome();
   renderPanel();
 }
@@ -524,6 +610,11 @@ function renderChrome() {
   lv.innerHTML = '';
   const b = document.createElement('b'); b.textContent = LEVEL_NAME[ft] || 'Detail'; lv.appendChild(b);
   lv.appendChild(document.createTextNode(cur.focus ? els.get(cur.focus).name : M.name));
+  if (drawn && drawn.view.compact) {
+    const d = document.createElement('div'); d.style.marginTop = '2px';
+    d.textContent = `${drawn.insideCount} code elements${drawn.groups ? ' in ' + drawn.groups.length + ' files' : ''}: scroll to zoom, / to search`;
+    lv.appendChild(d);
+  }
   document.getElementById('bUp').disabled = !cur.focus;
   document.getElementById('bUp').style.opacity = cur.focus ? 1 : .4;
 }
@@ -577,7 +668,7 @@ document.getElementById('fExt').onchange = ev => { ev.target.blur(); render(); }
 document.getElementById('fAssume').onchange = ev => { ev.target.blur(); applyHighlight(); };
 document.getElementById('bTheme').onclick = () => { theme = theme === 'dark' ? 'light' : 'dark'; document.body.dataset.theme = theme; render(); };
 addEventListener('hashchange', render);
-addEventListener('resize', fit);
+addEventListener('resize', () => { const r = svg.getBoundingClientRect(); if (r.width + 'x' + r.height !== fitSize) applyView(); }); // keep the user's zoom unless the window really changed size
 addEventListener('keydown', ev => {
   if (ev.target.tagName === 'INPUT' && ev.target.type !== 'checkbox') { if (ev.key === 'Escape') { ev.target.blur(); hideResults(); } return; }
   if (ev.key === 'Escape') up();

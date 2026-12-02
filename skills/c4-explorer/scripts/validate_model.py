@@ -75,8 +75,9 @@ def validate(model):
             warnings.append(f"{where}: no description")
         if not el.get("evidence") and not el.get("assumption"):
             errors.append(f"{where}: needs evidence[] or assumption:true")
-        for f in shallow(el.get("evidence")):
-            warnings.append(f"{where}: evidence '{f}' points at line 1; cite the line that proves it")
+        if "generated" not in (el.get("tags") or []):  # generated elements come straight from the scanner
+            for f in shallow(el.get("evidence")):
+                warnings.append(f"{where}: evidence '{f}' points at line 1; cite the line that proves it")
         if t == "person" and el.get("external"):
             warnings.append(f"{where}: people are not 'external'; leave external off (it is for systems you do not own)")
         if el.get("assumption") and el.get("status") == "observed":

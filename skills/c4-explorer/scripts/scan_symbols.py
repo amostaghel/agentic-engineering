@@ -48,6 +48,33 @@ CS = [("class", re.compile(r"^\s*(?:public\s+|internal\s+|static\s+|abstract\s+|
 ROUTE_METHODS = {"get", "post", "put", "patch", "delete", "route", "websocket", "head", "options"}
 
 
+def first_line(text):
+    for ln in (text or "").strip().splitlines():
+        ln = ln.strip().strip("/*#").strip()
+        if ln and not ln.startswith("@"):
+            return ln[:160]
+    return ""
+
+
+def doc_before(lines, i):
+    """First line of the comment block directly above 1-based line i (JSDoc /** */ or // lines), else ''."""
+    j = i - 2
+    if j < 0:
+        return ""
+    cur = lines[j].strip()
+    if cur.endswith("*/"):
+        k = j
+        while k >= 0 and "/*" not in lines[k]:
+            k -= 1
+        return first_line("\n".join(lines[max(k, 0):j + 1])) if k >= 0 else ""
+    if cur.startswith("//") or cur.startswith("#"):
+        k = j
+        while k - 1 >= 0 and lines[k - 1].strip().startswith(cur[:1]):
+            k -= 1
+        return first_line(lines[k])
+    return ""
+
+
 def scan_py(path, text):
     out = []
     try:
@@ -66,23 +93,25 @@ def scan_py(path, text):
         for n in body:
             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 name = prefix + n.name
-                out.append((n.lineno, "method" if prefix else "function", name, not n.name.startswith("_"), ""))
+                doc = first_line(ast.get_docstring(n))
+                out.append((n.lineno, "method" if prefix else "function", name, not n.name.startswith("_"), "", doc))
                 for d in n.decorator_list:
                     r = route_of(d)
                     if r:
-                        out.append((d.lineno, "route", f"{r[0]} {r[1]}", True, f"-> {n.name}"))
+                        out.append((d.lineno, "route", f"{r[0]} {r[1]}", True, f"-> {n.name}", doc))
             elif isinstance(n, ast.ClassDef):
-                out.append((n.lineno, "class", prefix + n.name, not n.name.startswith("_"), ""))
+                out.append((n.lineno, "class", prefix + n.name, not n.name.startswith("_"), "", first_line(ast.get_docstring(n))))
                 visit(n.body, prefix + n.name + ".")
             elif isinstance(n, ast.Assign) and not prefix and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name) and n.targets[0].id.isupper():
-                out.append((n.lineno, "const", n.targets[0].id, not n.targets[0].id.startswith("_"), ""))
+                out.append((n.lineno, "const", n.targets[0].id, not n.targets[0].id.startswith("_"), "", ""))
     visit(tree.body)
     return out
 
 
 def scan_regex(patterns, text, js=False):
     out, seen = [], set()
-    for i, line in enumerate(text.split("\n"), 1):
+    lines = text.split("\n")
+    for i, line in enumerate(lines, 1):
         if len(line) > 400:
             continue
         for p in patterns:
@@ -91,11 +120,11 @@ def scan_regex(patterns, text, js=False):
             m = rx.match(line)
             if m and (i, m.group(1)) not in seen:
                 seen.add((i, m.group(1)))
-                out.append((i, kind, m.group(1), exported, ""))
+                out.append((i, kind, m.group(1), exported, "", doc_before(lines, i)))
                 break
         if js:
             for m in JS_ROUTE.finditer(line):
-                out.append((i, "route", f"{m.group(1).upper()} {m.group(2)}", True, ""))
+                out.append((i, "route", f"{m.group(1).upper()} {m.group(2)}", True, "", doc_before(lines, i)))
     return out
 
 
@@ -116,7 +145,7 @@ def scan_file(path, root):
     else:
         syms = scan_regex({"go": GO, "java": JAVA, "rb": RB, "rs": RS, "cs": CS}[lang], text)
     rel = os.path.relpath(path, root).replace(os.sep, "/")
-    return [{"file": rel, "line": s[0], "kind": s[1], "name": s[2], "exported": s[3], "note": s[4]} for s in sorted(syms)]
+    return [{"file": rel, "line": s[0], "kind": s[1], "name": s[2], "exported": s[3], "note": s[4], "doc": s[5] if len(s) > 5 else ""} for s in sorted(syms, key=lambda t: (t[0], t[1], t[2]))]
 
 
 def walk(paths, root, include_tests):

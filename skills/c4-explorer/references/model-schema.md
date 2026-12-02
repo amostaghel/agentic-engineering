@@ -29,7 +29,10 @@ The model is **flat**: nesting is expressed with `parent`, so every element has 
 | `status` | recommended | `observed` or `inferred` |
 | `assumption` | no | `true` when there is no direct evidence. |
 | `evidence` | unless assumption | `[{ "file": "api/src/server.ts", "line": 12, "note": "…" }]` |
-| `tags` | no | Free labels. |
+| `tags` | no | Free labels. Generated code elements carry `generated`. |
+| `files`, `files_exclude` | components | Globs (relative to the repo root) of the source files the component owns; read by `generate_code_level.py`. |
+| `group` | generated code | The file a code element lives in; the viewer draws one frame per file. |
+| `exported` | generated code | Whether the symbol is exported/public. |
 
 ## Relationship
 
@@ -52,5 +55,7 @@ The model is **flat**: nesting is expressed with `parent`, so every element has 
 ## Code-level elements
 
 Optional. Use `code` elements for a handful of functions/classes/files worth naming, with `evidence` pointing to the exact line. Structurizr has no code level, so they are skipped in `workspace.dsl` (noted in a comment); Mermaid shows them as components.
+
+The generator also writes a top-level `coverage` object (`files_total`, `files_assigned`, `percent`, `code_elements`, `unassigned_by_folder`).
 
 A complete example: `examples/bookshelf.json`.
