@@ -307,6 +307,8 @@ function fit() {
   let w = contentBox.w + m * 2, h = contentBox.h + m * 2;
   const ar = r.width / Math.max(r.height, 1);
   if (w / h < ar) w = h * ar; else h = w / ar;
+  const minW = r.width / 1.25; // do not blow tiny views up beyond 125%
+  if (w < minW) { h *= minW / w; w = minW; }
   vb = { x: contentBox.x + contentBox.w / 2 - w / 2, y: contentBox.y + contentBox.h / 2 - h / 2, w, h };
   setVB();
 }
@@ -531,13 +533,13 @@ function renderLegend() {
 document.getElementById('bUp').onclick = up;
 function up() { if (!cur.focus) return; const p = els.get(cur.focus).parent || null; go(p, cur.focus); }
 document.getElementById('bFit').onclick = fit;
-document.getElementById('fExt').onchange = render;
-document.getElementById('fAssume').onchange = applyHighlight;
+document.getElementById('fExt').onchange = ev => { ev.target.blur(); render(); };
+document.getElementById('fAssume').onchange = ev => { ev.target.blur(); applyHighlight(); };
 document.getElementById('bTheme').onclick = () => { theme = theme === 'dark' ? 'light' : 'dark'; document.body.dataset.theme = theme; render(); };
 addEventListener('hashchange', render);
 addEventListener('resize', fit);
 addEventListener('keydown', ev => {
-  if (ev.target.tagName === 'INPUT') { if (ev.key === 'Escape') { ev.target.blur(); hideResults(); } return; }
+  if (ev.target.tagName === 'INPUT' && ev.target.type !== 'checkbox') { if (ev.key === 'Escape') { ev.target.blur(); hideResults(); } return; }
   if (ev.key === 'Escape') up();
   else if (ev.key === '/') { ev.preventDefault(); document.getElementById('search').focus(); }
   else if (ev.key === 'f' || ev.key === 'F') fit();
