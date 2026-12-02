@@ -34,7 +34,7 @@ If unclear, ask one question. Read only the mode file you need.
 
 Read `references/notation-rules.md` and `references/evidence-rules.md` before writing any model. In short:
 
-1. **Level discipline.** Context = people + systems. Containers = separately deployable/runnable units (a web app, an API, a database, a worker), *not* Docker containers and *not* folders or libraries. Components = major structural building blocks inside one container. Code = only the few files/functions worth naming.
+1. **Level discipline.** Context = people + systems. Containers = separately deployable/runnable units (a web app, an API, a database, a worker), *not* Docker containers and *not* folders or libraries. Components = major structural building blocks inside one container. Code = the 2-6 files/functions per component worth reading first; **always add them in document-code mode**, otherwise the viewer cannot open the component.
 2. **One element, one level.** Never repeat an element at two levels; nest it with `parent`.
 3. **Every relationship is a sentence with a mechanism.** `"Reads loan rows from"` + `"SQL/TCP"`. Bare "Uses", "Calls", "Reads" are rejected by the validator.
 4. **Evidence or assumption.** Every element and relationship has `evidence: [{file, line}]` you actually opened, or `assumption: true`. Never invent actors, systems or technologies. People are usually assumptions.
@@ -56,7 +56,7 @@ Read `references/notation-rules.md` and `references/evidence-rules.md` before wr
 ## Sizing
 
 - Context ≤ ~10 elements, container view ≤ ~12, component view ≤ ~15. If a level is bigger, group, or split by container.
-- Do not model every file. A 40-file repo may need only 4 containers and 6 components. Stop at the level that answers the user's question.
+- Do not model every file. A 40-file repo may need only 4 containers and 6 components, each with a handful of code elements. Never skip the code level in document-code mode: it is what makes components clickable.
 - For repos with more than about 50 files, hand the discovery scan to an Explore subagent and ask it to return facts with `file:line`, not prose.
 
 ## Things that go wrong

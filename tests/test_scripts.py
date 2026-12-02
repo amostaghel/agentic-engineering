@@ -66,6 +66,13 @@ class ValidatorTests(unittest.TestCase):
         self.assertTrue(any("api/src/server.ts" in w and "line 1" in w for w in warnings), warnings)
         self.assertFalse(any("package.json" in w for w in warnings), warnings)
 
+    def test_components_without_any_code_level_warn(self):
+        m = load()
+        m["elements"] = [e for e in m["elements"] if e["type"] != "code"]
+        errors, warnings = validate_model.validate(m)
+        self.assertEqual(errors, [])
+        self.assertTrue(any("no code-level elements" in w for w in warnings), warnings)
+
     def test_external_person_warns(self):
         m = load()
         m["elements"][0]["external"] = True

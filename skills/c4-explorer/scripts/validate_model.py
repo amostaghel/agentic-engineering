@@ -123,6 +123,9 @@ def validate(model):
             if not children_touched:
                 warnings.append(f"element '{eid}': not connected to anything (orphan)")
 
+    has_components = any(e.get("type") == "component" for e in elements.values())
+    if has_components and not any(e.get("type") == "code" for e in elements.values()):
+        warnings.append("model has components but no code-level elements; add 2-6 code elements per component so the viewer can open them")
     systems = [e for e in elements.values() if e.get("type") == "system" and not e.get("external")]
     if not systems:
         errors.append("model needs at least one non-external system")

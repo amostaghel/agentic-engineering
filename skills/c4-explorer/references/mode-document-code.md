@@ -39,7 +39,17 @@ Repo shape hints:
 
 Group by responsibility, not by folder. Name them from the domain (`Loan Service`), not the file. Aim for 4-12 per container.
 
-## 6. Present, then write
+## 6. Code level (required for every component you modelled)
+
+The viewer opens a component only if it has `code` children, so a model without them stops at the component view. For **each** component, add 2-6 `code` elements: the functions, classes or files a newcomer should read first (the entry point, the main public function, the core class). Each needs:
+
+- `type: "code"`, `parent: <component id>`, a `name` like `createLoan()` or `loans.ts`, and a one-sentence `description`.
+- `evidence` pointing at the **declaration line** (grep for it; never line 1 unless the file really starts there).
+- No `technology` needed. Relationships between code elements are optional; add one only when you saw the call.
+
+Do not list every function: pick the few that explain the component. If a component is too thin to have code worth naming (a single re-export), say so in its description and give it one code element for its file.
+
+## 7. Present, then write
 
 Show the user: systems, containers (name, technology, one line each), the 5-8 key relationships, and your questions (max 5). Wait for approval. Then follow steps 3-6 of the workflow in `SKILL.md`.
 
