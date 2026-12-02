@@ -106,11 +106,11 @@ const T = () => THEMES[theme];
 // ---------- routing ----------
 function parseHash() {
   const m = location.hash.replace(/^#\/?/, '').split('/');
-  const focus = m[0] && els.has(m[0]) ? m[0] : null;
+  const focus = m[0] && m[0] !== '~' && els.has(m[0]) ? m[0] : null; // '~' = context (no focus)
   const sel = m[1] && els.has(m[1]) ? m[1] : null;
   return { focus, sel };
 }
-function go(focus, sel) { location.hash = '#/' + (focus || '') + (sel ? '/' + sel : ''); }
+function go(focus, sel) { location.hash = '#/' + (focus || (sel ? '~' : '')) + (sel ? '/' + sel : ''); }
 function goToElement(id) { const e = els.get(id); go(e.parent || null, id); }
 
 // ---------- view computation ----------
