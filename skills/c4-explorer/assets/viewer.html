@@ -218,8 +218,20 @@ async function layoutElk(view) {
   if (typeof ELK === 'undefined') return null;
   if (!elkInstance) elkInstance = new ELK();
   const mk = id => ({ id, width: W, height: H });
-  const insideNodes = view.nodes.filter(n => view.inside.has(n)).map(mk);
+  const linked = new Set(); view.edges.forEach(e => { linked.add(e.a); linked.add(e.b); });
+  let insideNodes = view.nodes.filter(n => view.inside.has(n)).map(mk);
   const outsideNodes = view.nodes.filter(n => !view.inside.has(n)).map(mk);
+  // Boxes with no arrows would all land in one long row and shrink to unreadable text:
+  // pack them into a roughly 16:9 grid instead.
+  const loose = insideNodes.filter(n => !linked.has(n.id));
+  if (loose.length > 4) {
+    insideNodes = insideNodes.filter(n => linked.has(n.id));
+    insideNodes.push({
+      id: '__grid',
+      layoutOptions: { 'elk.algorithm': 'rectpacking', 'elk.rectpacking.desiredAspectRatio': '2.0', 'elk.spacing.nodeNode': '28', 'elk.padding': '[top=0,left=0,bottom=0,right=0]', 'elk.hierarchyHandling': 'SEPARATE_CHILDREN' },
+      children: loose
+    });
+  }
   const children = [];
   if (view.focus && insideNodes.length) {
     children.push({ id: '__boundary', layoutOptions: { 'elk.padding': '[top=54,left=32,bottom=32,right=32]' }, children: insideNodes });
@@ -245,7 +257,7 @@ async function layoutElk(view) {
   (function walk(list) {
     (list || []).forEach(n => {
       if (n.id === '__boundary') boundary = { x: n.x, y: n.y, w: n.width, h: n.height };
-      else pos.set(n.id, { x: n.x, y: n.y });
+      else if (n.id !== '__grid') pos.set(n.id, { x: n.x, y: n.y });
       walk(n.children);
     });
   })(res.children);
@@ -285,7 +297,12 @@ const FONT = 'system-ui,-apple-system,Segoe UI,sans-serif';
 const _ctx = document.createElement('canvas').getContext('2d');
 function tw(text, size, weight) { _ctx.font = `${weight || 400} ${size}px ${FONT}`; return _ctx.measureText(text).width; }
 // split one long token at camelCase / _ . / - : boundaries
-function pieces(word) { return word.replace(/([a-z0-9])([A-Z])/g, '$1\u0001$2').replace(/([_.\/\-:()])/g, '$1\u0001').split('\u0001').filter(Boolean); }
+function pieces(word) {
+  const call = /\(\)$/.test(word); // keep a trailing () glued to the last piece
+  const parts = (call ? word.slice(0, -2) : word).replace(/([a-z0-9])([A-Z])/g, '$1\u0001$2').replace(/([_.\/\-:])/g, '$1\u0001').split('\u0001').filter(Boolean);
+  if (call && parts.length) parts[parts.length - 1] += '()';
+  return parts;
+}
 function fitLine(text, maxW, size, weight) { // truncate with an ellipsis so it never exceeds maxW
   if (tw(text, size, weight) <= maxW) return text;
   let t = text; while (t.length > 1 && tw(t + '…', size, weight) > maxW) t = t.slice(0, -1);
