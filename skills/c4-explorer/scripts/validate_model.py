@@ -12,6 +12,19 @@ TYPES = ("person", "system", "container", "component", "code")
 PARENT_OF = {"container": "system", "component": "container", "code": "component"}
 BARE_VERBS = {"uses", "use", "calls", "call", "reads", "read", "writes", "write", "talks to", "connects to"}
 ID_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+# files where the proof really is at the top, so line 1 is fine
+HEADER_OK = {"readme.md", "package.json", "pyproject.toml", "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml",
+             "dockerfile", "go.mod", "cargo.toml", "pom.xml", "fly.toml", "procfile", "requirements.txt", "gemfile"}
+
+
+def shallow(evidence):
+    """Evidence entries that point at a file header instead of the proving line."""
+    out = []
+    for ev in evidence or []:
+        base = str(ev.get("file", "")).replace("\\", "/").rsplit("/", 1)[-1].lower()
+        if ev.get("line") in (None, 1) and base not in HEADER_OK:
+            out.append(ev.get("file"))
+    return out
 
 
 def validate(model):
@@ -62,6 +75,10 @@ def validate(model):
             warnings.append(f"{where}: no description")
         if not el.get("evidence") and not el.get("assumption"):
             errors.append(f"{where}: needs evidence[] or assumption:true")
+        for f in shallow(el.get("evidence")):
+            warnings.append(f"{where}: evidence '{f}' points at line 1; cite the line that proves it")
+        if t == "person" and el.get("external"):
+            warnings.append(f"{where}: people are not 'external'; leave external off (it is for systems you do not own)")
         if el.get("assumption") and el.get("status") == "observed":
             errors.append(f"{where}: assumption:true contradicts status 'observed'")
         if el.get("evidence") and el.get("status") == "inferred" and not el.get("assumption"):
@@ -93,6 +110,8 @@ def validate(model):
             warnings.append(f"{where}: no technology/protocol")
         if not rel.get("evidence") and not rel.get("assumption"):
             errors.append(f"{where}: needs evidence[] or assumption:true")
+        for f in shallow(rel.get("evidence")):
+            warnings.append(f"{where}: evidence '{f}' points at line 1; cite the call site")
         key = (a, b, desc)
         if key in seen:
             errors.append(f"{where}: duplicate relationship")

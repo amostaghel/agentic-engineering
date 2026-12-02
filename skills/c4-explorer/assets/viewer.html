@@ -314,8 +314,8 @@ function fit() {
 }
 
 // ---------- render ----------
-function nodeFill(e) { return e.external ? FILL.external : FILL[e.type]; }
-function nodeInk(e) { return e.external ? INK.external : INK[e.type]; }
+function nodeFill(e) { return e.external && e.type !== 'person' ? FILL.external : FILL[e.type]; }
+function nodeInk(e) { return e.external && e.type !== 'person' ? INK.external : INK[e.type]; }
 
 function drawNode(parent, id, p, view) {
   const e = els.get(id);

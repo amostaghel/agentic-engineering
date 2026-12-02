@@ -24,7 +24,7 @@ The model is **flat**: nesting is expressed with `parent`, so every element has 
 | `name` | yes | Noun phrase. |
 | `description` | recommended | One sentence about responsibility. |
 | `technology` | container, component | `Node.js / Express`, `PostgreSQL`. |
-| `external` | no | `true` for people/systems we do not own. |
+| `external` | no | `true` only for **systems** we do not own. Never set it on people. |
 | `shape` | no | `box` (default) · `person` · `database` · `queue` · `webapp` · `mobile` |
 | `status` | recommended | `observed` or `inferred` |
 | `assumption` | no | `true` when there is no direct evidence. |

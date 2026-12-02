@@ -26,7 +26,7 @@ Simon Brown's golden rule: **Context + Container are enough for most teams.** Ad
 - `description`: one short sentence about responsibility, not implementation.
 - `technology`: required on containers and components (`Node.js / Express`, `PostgreSQL`, `React SPA`).
 - `shape`: `person`, `box`, `database`, `queue`, `webapp`, `mobile`.
-- `external: true` only on people/systems we do not own.
+- `external: true` only on software systems we do not own. People are never external; they keep the person colour.
 
 ## Relationships
 

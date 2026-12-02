@@ -4,7 +4,7 @@ The model is only useful if the reader can tell what is known from what is guess
 
 ## Every element and relationship carries one of
 
-- `evidence: [{ "file": "api/src/server.ts", "line": 12, "note": "optional" }]`, with `status: "observed"`. You opened the file and saw it. Paths are relative to the repo root; `line` points at the declaration, import, config entry or call that proves it.
+- `evidence: [{ "file": "api/src/server.ts", "line": 12, "note": "optional" }]`, with `status: "observed"`. You opened the file and saw it. Paths are relative to the repo root; `line` points at the declaration, import, config entry or call that proves it. **Line 1 is almost never the proof** (the validator warns); find the real line with grep before citing it. Line 1 is fine only for manifests such as `package.json` or `docker-compose.yml`.
 - `assumption: true`, with `status: "inferred"`. A reasonable inference with no direct proof (typical for people, external systems mentioned only in docs, intent).
 
 Never both. An element with `assumption: true` must not be `observed`. The validator checks this.

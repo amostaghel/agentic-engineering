@@ -38,7 +38,7 @@ Read `references/notation-rules.md` and `references/evidence-rules.md` before wr
 2. **One element, one level.** Never repeat an element at two levels; nest it with `parent`.
 3. **Every relationship is a sentence with a mechanism.** `"Reads loan rows from"` + `"SQL/TCP"`. Bare "Uses", "Calls", "Reads" are rejected by the validator.
 4. **Evidence or assumption.** Every element and relationship has `evidence: [{file, line}]` you actually opened, or `assumption: true`. Never invent actors, systems or technologies. People are usually assumptions.
-5. **Ownership decides internal vs external.** If we own or deploy its code/schema it is inside; if we just call it, it is an external system.
+5. **Ownership decides internal vs external.** If we own or deploy its code/schema it is inside; if we just call it, it is an external *system* (`external: true`). People are never marked external: leave `external` off for every person.
 6. **Containment is not a relationship.** Do not draw arrows between a parent and its own children.
 
 ## Step 3: workflow (all modes)

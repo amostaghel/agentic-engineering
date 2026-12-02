@@ -57,6 +57,22 @@ class ValidatorTests(unittest.TestCase):
             m["relationships"].append({"from": "api", "to": "loan_svc", "description": "Contains", "assumption": True})
         self.assertError(f, "parent/child")
 
+    def test_line_one_evidence_warns_but_manifests_do_not(self):
+        m = load()
+        m["elements"][5]["evidence"] = [{"file": "api/src/server.ts", "line": 1}]
+        m["elements"][4]["evidence"] = [{"file": "web/package.json", "line": 1}]
+        errors, warnings = validate_model.validate(m)
+        self.assertEqual(errors, [])
+        self.assertTrue(any("api/src/server.ts" in w and "line 1" in w for w in warnings), warnings)
+        self.assertFalse(any("package.json" in w for w in warnings), warnings)
+
+    def test_external_person_warns(self):
+        m = load()
+        m["elements"][0]["external"] = True
+        errors, warnings = validate_model.validate(m)
+        self.assertEqual(errors, [])
+        self.assertTrue(any("people are not 'external'" in w for w in warnings), warnings)
+
     def test_assumption_contradicts_observed(self):
         self.assertError(lambda m: m["elements"][0].update(status="observed"), "contradicts")
 
