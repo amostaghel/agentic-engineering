@@ -78,13 +78,15 @@ def main():
                       f"        container {focus} {q(focus + '_containers')} {{", "            include *", "            autolayout tb", "        }"]
         else:
             lines += [f"        component {focus} {q(focus + '_components')} {{", "            include *", "            autolayout tb", "        }"]
-    lines += ["",
-              "        styles {",
-              '            element "Person" { shape Person }',
-              '            element "External" { background #8a8d91 }',
-              '            element "Inferred" { stroke #f5b73b strokeWidth 4 }']
+    def style(tag, *props):
+        return [f'            element "{tag}" {{'] + [f"                {p}" for p in props] + ["            }"]
+
+    lines += ["", "        styles {"]
+    lines += style("Person", "shape Person")
+    lines += style("External", "background #8a8d91")
+    lines += style("Inferred", "stroke #f5b73b", "strokeWidth 4")
     for tag, shape in SHAPES.values():
-        lines.append(f'            element "{tag}" {{ shape {shape} }}')
+        lines += style(tag, f"shape {shape}")
     lines += ["        }", "    }", "}"]
     if skipped:
         lines += ["", "// Code-level elements not exported (Structurizr has no code level): " + ", ".join(skipped)]

@@ -101,6 +101,9 @@ class ExportTests(unittest.TestCase):
             with open(out, encoding="utf-8") as f:
                 text = f.read()
             self.assertEqual(text.count("{"), text.count("}"))
+            # Structurizr rejects one-line style blocks ("Too many tokens"); each property needs its own line
+            self.assertNotIn('{ shape', text)
+            self.assertIn('element "Person" {\n                shape Person\n            }', text)
             for needle in ("workspace ", "softwareSystem", "component ", "reader -> web", "systemContext bookshelf", "component api", "Code-level elements not exported"):
                 self.assertIn(needle, text)
 
