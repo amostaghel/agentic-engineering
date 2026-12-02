@@ -39,15 +39,24 @@ Repo shape hints:
 
 Group by responsibility, not by folder. Name them from the domain (`Loan Service`), not the file. Aim for 4-12 per container.
 
-## 6. Code level (required for every component you modelled)
+## 6. Code level (comprehensive, required for every component)
 
-The viewer opens a component only if it has `code` children, so a model without them stops at the component view. For **each** component, add 2-6 `code` elements: the functions, classes or files a newcomer should read first (the entry point, the main public function, the core class). Each needs:
+The viewer opens a component only if it has `code` children, and a code view with two or three boxes tells the reader almost nothing. Cover each component properly, and take every line number from the scanner, never from memory.
 
-- `type: "code"`, `parent: <component id>`, a `name` like `createLoan()` or `loans.ts`, and a one-sentence `description`.
-- `evidence` pointing at the **declaration line** (grep for it; never line 1 unless the file really starts there).
-- No `technology` needed. Relationships between code elements are optional; add one only when you saw the call.
-
-Do not list every function: pick the few that explain the component. If a component is too thin to have code worth naming (a single re-export), say so in its description and give it one code element for its file.
+1. List the component's files, then run the scanner on exactly those files:
+   `python3 -I scripts/scan_symbols.py <files or folder> --root "$PWD" --exported-only`
+   (drop `--exported-only` for small components; add `--summary` first to see which files are big).
+2. Create one `code` element for **every exported function, class, route/handler and key type that does real work**. Skip trivial types, one-line getters and pure re-exports. Target **6-20 per component**.
+   - `name`: exactly as in the code (`createLoan()`, `LoanService`, `POST /chat`).
+   - `description`: one sentence on what it does and why it matters, not a restatement of the name.
+   - `evidence`: the scanner's `file:line` for that symbol.
+   - Routes from the scanner (`route` rows) become code elements named `GET /path`; mention the handler in the description.
+3. If a component has more than about 20 candidates, group closely related small functions into one element named for the feature or file (line of the first), say how many it stands for in the description, and keep the entry points and public API as individual elements.
+4. **Add code-level relationships** for calls you actually saw, citing the call line:
+   - between code elements in the same component (`handler` → `validatePayload`);
+   - from a code element to something in another component, container or system (`createLoan()` → the database, `sendReminder()` → the email provider). These roll up automatically to the higher levels, so when you add them, drop the equivalent component-level relationship instead of keeping both.
+   - Aim for at least one relationship on every code element that has one; entry points should show what they call.
+5. Re-run the validator: it warns on components with fewer than 3 code elements.
 
 ## 7. Present, then write
 

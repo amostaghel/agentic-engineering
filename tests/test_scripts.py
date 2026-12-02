@@ -66,9 +66,20 @@ class ValidatorTests(unittest.TestCase):
         self.assertTrue(any("api/src/server.ts" in w and "line 1" in w for w in warnings), warnings)
         self.assertFalse(any("package.json" in w for w in warnings), warnings)
 
+    def test_thin_code_level_warns_per_component(self):
+        m = load()
+        m["elements"] = [e for e in m["elements"] if not (e["type"] == "code" and e.get("parent") == "loan_repo")]
+        m["relationships"] = [r for r in m["relationships"] if not r["from"].startswith("repo_") and not r["to"].startswith("repo_")]
+        errors, warnings = validate_model.validate(m)
+        self.assertEqual(errors, [])
+        self.assertTrue(any("component 'loan_repo': thin code level (0" in w for w in warnings), warnings)
+        self.assertFalse(any("component 'loan_svc'" in w for w in warnings), warnings)
+
     def test_components_without_any_code_level_warn(self):
         m = load()
+        gone = {e["id"] for e in m["elements"] if e["type"] == "code"}
         m["elements"] = [e for e in m["elements"] if e["type"] != "code"]
+        m["relationships"] = [r for r in m["relationships"] if r["from"] not in gone and r["to"] not in gone]
         errors, warnings = validate_model.validate(m)
         self.assertEqual(errors, [])
         self.assertTrue(any("no code-level elements" in w for w in warnings), warnings)
@@ -100,8 +111,72 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(set(outside), {"web", "db", "mailer"})
 
     def test_code_view(self):
-        inside, outside, _ = self.m.view("loan_svc")
-        self.assertEqual(set(inside), {"loan_create", "loan_return"})
+        inside, outside, edges = self.m.view("loan_svc")
+        self.assertEqual(set(inside), {"loan_create", "loan_return", "loan_renew", "loan_validate"})
+        self.assertIn(("loan_create", "loan_validate"), {(a, b) for a, b, _ in edges})
+
+
+class ScannerTests(unittest.TestCase):
+    def scan(self, name, text):
+        import scan_symbols
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, name)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(text)
+            return scan_symbols.scan_file(p, d)
+
+    def test_python_functions_classes_routes(self):
+        syms = self.scan("app/api.py", '''import x
+CONST_A = 1
+_HIDDEN = 2
+
+class Svc:
+    def run(self):
+        pass
+    def _helper(self):
+        pass
+
+@router.post("/chat")
+async def chat():
+    pass
+''')
+        got = {(s["kind"], s["name"], s["line"], s["exported"]) for s in syms}
+        self.assertIn(("class", "Svc", 5, True), got)
+        self.assertIn(("method", "Svc.run", 6, True), got)
+        self.assertIn(("method", "Svc._helper", 8, False), got)
+        self.assertIn(("route", "POST /chat", 11, True), got)
+        self.assertIn(("function", "chat", 12, True), got)
+        self.assertIn(("const", "CONST_A", 2, True), got)
+        self.assertIn(("const", "_HIDDEN", 3, False), got)
+
+    def test_typescript_symbols_and_routes(self):
+        syms = self.scan("src/loans.ts", '''export async function createLoan(a: string) {}
+function helper() {}
+export class LoanService {}
+export interface Row { id: string }
+export const toRow = (r: any): Row => r;
+router.get('/loans/:id', handler);
+''')
+        got = {(s["kind"], s["name"], s["line"], s["exported"]) for s in syms}
+        self.assertIn(("function", "createLoan", 1, True), got)
+        self.assertIn(("function", "helper", 2, False), got)
+        self.assertIn(("class", "LoanService", 3, True), got)
+        self.assertIn(("type", "Row", 4, True), got)
+        self.assertIn(("function", "toRow", 5, True), got)
+        self.assertIn(("route", "GET /loans/:id", 6, True), got)
+
+    def test_cli_skips_tests_and_vendor_dirs(self):
+        with tempfile.TemporaryDirectory() as d:
+            for rel in ("src/a.ts", "src/a.test.ts", "node_modules/x/b.ts", "tests/c.py"):
+                p = os.path.join(d, rel)
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                with open(p, "w", encoding="utf-8") as f:
+                    f.write("export function f() {}\n" if rel.endswith(".ts") else "def f():\n    pass\n")
+            r = run("scan_symbols.py", d, "--root", d, "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            files = {s["file"] for s in json.loads(r.stdout)}
+            self.assertEqual(files, {"src/a.ts"})
 
 
 class ExportTests(unittest.TestCase):

@@ -43,6 +43,7 @@ main{flex:1;display:flex;min-height:0}
 #panel a{color:var(--accent);cursor:pointer;text-decoration:none}
 #panel a:hover{text-decoration:underline}
 #panel code{font-size:12px}
+#panel,#panel li,#panel h2,#panel p{overflow-wrap:anywhere;word-break:break-word}
 .badge{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;margin-right:4px}
 .b-obs{background:#d9f2e1;color:#15603a}.b-inf{background:#fdecc8;color:#7a4b00}.b-ext{background:#e3e5e8;color:#444}
 .btn{display:inline-block;margin-top:10px;background:var(--accent);color:#fff;border:0;border-radius:6px;padding:6px 12px;cursor:pointer;font:inherit}
@@ -207,10 +208,10 @@ function layoutSimple(view) {
 function labelInfo(e) {
   const first = e.rels[0];
   const more = e.rels.length > 1 ? ` (+${e.rels.length - 1} more)` : '';
-  const l1 = wrap(first.description + more, 30, 2);
-  const l2 = first.technology ? `[${first.technology}]` : '';
+  const l1 = wrapPx(first.description + more, 200, 11, 400, 2).lines;
+  const l2 = first.technology ? fitLine(`[${first.technology}]`, 200, 11, 400) : '';
   const lines = [...l1, ...(l2 ? [l2] : [])];
-  return { lines, l1len: l1.length, w: Math.max(...lines.map(l => l.length)) * 6.2 + 12, h: lines.length * 13 + 6 };
+  return { lines, l1len: l1.length, w: Math.max(...lines.map(l => tw(l, 11, 400))) + 14, h: lines.length * 13 + 6 };
 }
 let elkInstance = null;
 async function layoutElk(view) {
@@ -280,14 +281,34 @@ function el(name, attrs, parent, text) {
   if (parent) parent.appendChild(n);
   return n;
 }
-function wrap(text, max, maxLines) {
-  const words = String(text || '').split(/\s+/).filter(Boolean); const lines = []; let cur = '';
-  for (const w of words) {
-    if ((cur + ' ' + w).trim().length > max) { if (cur) lines.push(cur); cur = w; } else cur = (cur + ' ' + w).trim();
-  }
+const FONT = 'system-ui,-apple-system,Segoe UI,sans-serif';
+const _ctx = document.createElement('canvas').getContext('2d');
+function tw(text, size, weight) { _ctx.font = `${weight || 400} ${size}px ${FONT}`; return _ctx.measureText(text).width; }
+// split one long token at camelCase / _ . / - : boundaries
+function pieces(word) { return word.replace(/([a-z0-9])([A-Z])/g, '$1\u0001$2').replace(/([_.\/\-:()])/g, '$1\u0001').split('\u0001').filter(Boolean); }
+function fitLine(text, maxW, size, weight) { // truncate with an ellipsis so it never exceeds maxW
+  if (tw(text, size, weight) <= maxW) return text;
+  let t = text; while (t.length > 1 && tw(t + '…', size, weight) > maxW) t = t.slice(0, -1);
+  return t + '…';
+}
+// Pixel-based wrapping. Returns { lines, truncated }. Never produces a line wider than maxW.
+function wrapPx(text, maxW, size, weight, maxLines) {
+  const tokens = [];
+  String(text || '').split(/\s+/).filter(Boolean).forEach(word => {
+    if (tw(word, size, weight) <= maxW) tokens.push({ t: word, sp: true });
+    else pieces(word).forEach((pc, i) => tokens.push({ t: pc, sp: i === 0 }));
+  });
+  const lines = []; let cur = '';
+  tokens.forEach(k => {
+    const joined = cur ? cur + (k.sp ? ' ' : '') + k.t : k.t;
+    if (tw(joined, size, weight) <= maxW) { cur = joined; return; }
+    if (cur) lines.push(cur);
+    cur = k.t;
+  });
   if (cur) lines.push(cur);
-  if (lines.length > maxLines) { lines.length = maxLines; lines[maxLines - 1] = lines[maxLines - 1].replace(/.{0,3}$/, '…'); }
-  return lines;
+  let truncated = false;
+  if (lines.length > maxLines) { lines.length = maxLines; truncated = true; lines[maxLines - 1] = lines[maxLines - 1] + '…'; }
+  return { lines: lines.map(l => fitLine(l, maxW, size, weight)), truncated };
 }
 function clip(p, tx, ty) {
   const cx = p.x + W / 2, cy = p.y + H / 2, dx = tx - cx, dy = ty - cy;
@@ -342,12 +363,14 @@ function drawNode(parent, id, p, view) {
   const kind = e.type === 'person' ? '[Person]' : e.type === 'system' ? `[Software System${e.external ? ', external' : ''}]` : `[${TYPE_LABEL[e.type]}${e.technology ? ': ' + e.technology : ''}]`;
   const y0 = shape === 'database' ? 40 : shape === 'webapp' ? 38 : 30;
   const common = { 'text-anchor': 'middle', fill: ink, 'pointer-events': 'none', 'font-family': 'system-ui,sans-serif' };
-  wrap(e.name, 24, 2).forEach((l, i) => el('text', { ...common, x: W / 2, y: y0 + i * 17, 'font-size': 15, 'font-weight': 700 }, g, l));
-  const nameLines = Math.min(2, wrap(e.name, 24, 2).length);
-  let y = y0 + nameLines * 17 - 2;
-  wrap(kind, 34, 1).forEach(l => { el('text', { ...common, x: W / 2, y, 'font-size': 11, opacity: .85 }, g, l); y += 15; });
-  wrap(e.description, 34, 2).forEach(l => { el('text', { ...common, x: W / 2, y, 'font-size': 11 }, g, l); y += 13; });
-  el('title', {}, g, `${e.name}\n${e.description || ''}`);
+  const maxTextW = W - 30;
+  let nameFit = null, nameSize = 15;
+  for (const sz of [15, 14, 13, 12]) { nameSize = sz; nameFit = wrapPx(e.name, maxTextW, sz, 700, 2); if (!nameFit.truncated) break; }
+  nameFit.lines.forEach((l, i) => el('text', { ...common, x: W / 2, y: y0 + i * (nameSize + 2), 'font-size': nameSize, 'font-weight': 700 }, g, l));
+  let y = y0 + nameFit.lines.length * (nameSize + 2) - 2;
+  el('text', { ...common, x: W / 2, y, 'font-size': 11, opacity: .85 }, g, fitLine(kind, maxTextW, 11, 400)); y += 15;
+  wrapPx(e.description, maxTextW, 11, 400, 2).lines.forEach(l => { el('text', { ...common, x: W / 2, y, 'font-size': 11 }, g, l); y += 13; });
+  el('title', {}, g, `${e.name}${e.technology ? ' [' + e.technology + ']' : ''}\n${e.description || ''}`);
   const nk = (kids.get(id) || []).length;
   if (nk && view.drillable.has(id)) el('text', { x: W - 10, y: H - 8, 'text-anchor': 'end', 'font-size': 11, fill: ink, 'font-weight': 700, 'pointer-events': 'none' }, g, `▸ ${nk}`);
   if (isUncertain(e)) {

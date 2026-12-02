@@ -125,7 +125,13 @@ def validate(model):
 
     has_components = any(e.get("type") == "component" for e in elements.values())
     if has_components and not any(e.get("type") == "code" for e in elements.values()):
-        warnings.append("model has components but no code-level elements; add 2-6 code elements per component so the viewer can open them")
+        warnings.append("model has components but no code-level elements; run scan_symbols.py and add the exported functions/classes/routes per component so the viewer can open them")
+    elif has_components:
+        for cid, c in elements.items():
+            if c.get("type") == "component":
+                n = sum(1 for k in elements.values() if k.get("parent") == cid and k.get("type") == "code")
+                if n < 3:
+                    warnings.append(f"component '{cid}': thin code level ({n} code element{'s' if n != 1 else ''}); run scan_symbols.py on its files and cover the exported functions/classes/routes")
     systems = [e for e in elements.values() if e.get("type") == "system" and not e.get("external")]
     if not systems:
         errors.append("model needs at least one non-external system")

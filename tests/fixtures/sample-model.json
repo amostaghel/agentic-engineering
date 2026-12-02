@@ -180,6 +180,160 @@
           "line": 74
         }
       ]
+    },
+    {
+      "id": "login",
+      "type": "code",
+      "parent": "auth_ctrl",
+      "name": "POST /auth/login",
+      "description": "Checks credentials and starts a session.",
+      "status": "observed",
+      "evidence": [
+        {
+          "file": "api/src/routes/auth.ts",
+          "line": 14
+        }
+      ]
+    },
+    {
+      "id": "logout",
+      "type": "code",
+      "parent": "auth_ctrl",
+      "name": "POST /auth/logout",
+      "description": "Ends the current session.",
+      "status": "observed",
+      "evidence": [
+        {
+          "file": "api/src/routes/auth.ts",
+          "line": 41
+        }
+      ]
+    },
+    {
+      "id": "refresh",
+      "type": "code",
+      "parent": "auth_ctrl",
+      "name": "POST /auth/refresh",
+      "description": "Issues a fresh session token.",
+      "status": "observed",
+      "evidence": [
+        {
+          "file": "api/src/routes/auth.ts",
+          "line": 58
+        }
+      ]
+    },
+    {
+      "id": "loan_renew",
+      "type": "code",
+      "parent": "loan_svc",
+      "name": "renewLoan()",
+      "description": "Extends a loan once if nobody is waiting.",
+      "status": "observed",
+      "evidence": [
+        {
+          "file": "api/src/services/loans.ts",
+          "line": 112
+        }
+      ]
+    },
+    {
+      "id": "loan_validate",
+      "type": "code",
+      "parent": "loan_svc",
+      "name": "assertWithinLimits()",
+      "description": "Rejects loans over the member limit.",
+      "status": "observed",
+      "evidence": [
+        {
+          "file": "api/src/services/loans.ts",
+          "line": 19
+        }
+      ]
+    },
+    {
+      "id": "repo_insert",
+      "type": "code",
+      "parent": "loan_repo",
+      "name": "insertLoan()",
+      "description": "Inserts a loan row.",
+      "status": "observed",
+      "evidence": [
+        {
+          "file": "api/src/repos/loans.ts",
+          "line": 12
+        }
+      ]
+    },
+    {
+      "id": "repo_close",
+      "type": "code",
+      "parent": "loan_repo",
+      "name": "closeLoan()",
+      "description": "Marks a loan returned.",
+      "status": "observed",
+      "evidence": [
+        {
+          "file": "api/src/repos/loans.ts",
+          "line": 33
+        }
+      ]
+    },
+    {
+      "id": "repo_open",
+      "type": "code",
+      "parent": "loan_repo",
+      "name": "findOpenLoans()",
+      "description": "Lists a member's open loans.",
+      "status": "observed",
+      "evidence": [
+        {
+          "file": "api/src/repos/loans.ts",
+          "line": 51
+        }
+      ]
+    },
+    {
+      "id": "notify_due",
+      "type": "code",
+      "parent": "notifier",
+      "name": "sendDueReminder()",
+      "description": "Sends one due-date reminder.",
+      "status": "observed",
+      "evidence": [
+        {
+          "file": "api/src/mail/notifier.ts",
+          "line": 18
+        }
+      ]
+    },
+    {
+      "id": "notify_build",
+      "type": "code",
+      "parent": "notifier",
+      "name": "buildReminderEmail()",
+      "description": "Renders the reminder subject and body.",
+      "status": "observed",
+      "evidence": [
+        {
+          "file": "api/src/mail/notifier.ts",
+          "line": 40
+        }
+      ]
+    },
+    {
+      "id": "notify_sched",
+      "type": "code",
+      "parent": "notifier",
+      "name": "scheduleReminders()",
+      "description": "Queues reminders for loans due soon.",
+      "status": "observed",
+      "evidence": [
+        {
+          "file": "api/src/mail/notifier.ts",
+          "line": 66
+        }
+      ]
     }
   ],
   "relationships": [
@@ -287,6 +441,58 @@
         {
           "file": "api/src/mail/client.ts",
           "line": 15
+        }
+      ]
+    },
+    {
+      "from": "loan_create",
+      "to": "loan_validate",
+      "description": "Checks the member's limits with",
+      "technology": "function call",
+      "status": "observed",
+      "evidence": [
+        {
+          "file": "api/src/services/loans.ts",
+          "line": 33
+        }
+      ]
+    },
+    {
+      "from": "loan_renew",
+      "to": "loan_validate",
+      "description": "Re-checks limits before renewing with",
+      "technology": "function call",
+      "status": "observed",
+      "evidence": [
+        {
+          "file": "api/src/services/loans.ts",
+          "line": 118
+        }
+      ]
+    },
+    {
+      "from": "notify_sched",
+      "to": "notify_due",
+      "description": "Sends each queued reminder through",
+      "technology": "function call",
+      "status": "observed",
+      "evidence": [
+        {
+          "file": "api/src/mail/notifier.ts",
+          "line": 72
+        }
+      ]
+    },
+    {
+      "from": "notify_due",
+      "to": "notify_build",
+      "description": "Renders the message with",
+      "technology": "function call",
+      "status": "observed",
+      "evidence": [
+        {
+          "file": "api/src/mail/notifier.ts",
+          "line": 24
         }
       ]
     }
