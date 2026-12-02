@@ -1,0 +1,35 @@
+{
+  "version": "1",
+  "name": "Bookshelf",
+  "description": "Sample library-lending app used as a test fixture.",
+  "elements": [
+    {"id": "reader", "type": "person", "name": "Reader", "description": "Borrows and returns books.", "status": "inferred", "assumption": true},
+    {"id": "librarian", "type": "person", "name": "Librarian", "description": "Manages the catalogue.", "status": "inferred", "assumption": true},
+
+    {"id": "bookshelf", "type": "system", "name": "Bookshelf", "description": "Lending platform for a small library.", "status": "observed", "evidence": [{"file": "README.md", "line": 1}]},
+    {"id": "mailer", "type": "system", "name": "Email Provider", "description": "Sends transactional email.", "external": true, "status": "observed", "evidence": [{"file": "src/mail/client.ts", "line": 4}]},
+
+    {"id": "web", "type": "container", "parent": "bookshelf", "name": "Web App", "technology": "React SPA", "shape": "webapp", "description": "Catalogue browsing and account pages.", "status": "observed", "evidence": [{"file": "web/package.json", "line": 1}]},
+    {"id": "api", "type": "container", "parent": "bookshelf", "name": "API", "technology": "Node.js / Express", "description": "Business logic and REST endpoints.", "status": "observed", "evidence": [{"file": "api/src/server.ts", "line": 12}]},
+    {"id": "db", "type": "container", "parent": "bookshelf", "name": "Database", "technology": "PostgreSQL", "shape": "database", "description": "Books, members and loans.", "status": "observed", "evidence": [{"file": "docker-compose.yml", "line": 8}]},
+
+    {"id": "auth_ctrl", "type": "component", "parent": "api", "name": "Auth Controller", "technology": "Express router", "description": "Login and session endpoints.", "status": "observed", "evidence": [{"file": "api/src/routes/auth.ts", "line": 1}]},
+    {"id": "loan_svc", "type": "component", "parent": "api", "name": "Loan Service", "technology": "TypeScript module", "description": "Applies lending rules.", "status": "observed", "evidence": [{"file": "api/src/services/loans.ts", "line": 1}]},
+    {"id": "loan_repo", "type": "component", "parent": "api", "name": "Loan Repository", "technology": "pg", "description": "Reads and writes loan rows.", "status": "observed", "evidence": [{"file": "api/src/repos/loans.ts", "line": 1}]},
+    {"id": "notifier", "type": "component", "parent": "api", "name": "Notifier", "technology": "TypeScript module", "description": "Builds and sends due-date reminders.", "status": "observed", "evidence": [{"file": "api/src/mail/notifier.ts", "line": 1}]},
+
+    {"id": "loan_create", "type": "code", "parent": "loan_svc", "name": "createLoan()", "description": "Checks limits, then inserts a loan.", "status": "observed", "evidence": [{"file": "api/src/services/loans.ts", "line": 31}]},
+    {"id": "loan_return", "type": "code", "parent": "loan_svc", "name": "returnLoan()", "description": "Closes a loan and triggers fines.", "status": "observed", "evidence": [{"file": "api/src/services/loans.ts", "line": 74}]}
+  ],
+  "relationships": [
+    {"from": "reader", "to": "web", "description": "Browses the catalogue and borrows books using", "technology": "HTTPS", "status": "inferred", "assumption": true},
+    {"from": "librarian", "to": "web", "description": "Manages books and members using", "technology": "HTTPS", "status": "inferred", "assumption": true},
+    {"from": "web", "to": "auth_ctrl", "description": "Logs users in via", "technology": "HTTPS/JSON", "status": "observed", "evidence": [{"file": "web/src/api.ts", "line": 9}]},
+    {"from": "web", "to": "loan_svc", "description": "Creates and returns loans through", "technology": "HTTPS/JSON", "status": "observed", "evidence": [{"file": "web/src/api.ts", "line": 22}]},
+    {"from": "loan_svc", "to": "loan_repo", "description": "Persists loans through", "technology": "function call", "status": "observed", "evidence": [{"file": "api/src/services/loans.ts", "line": 35}]},
+    {"from": "loan_repo", "to": "db", "description": "Reads and writes loan rows in", "technology": "SQL/TCP", "status": "observed", "evidence": [{"file": "api/src/repos/loans.ts", "line": 12}]},
+    {"from": "auth_ctrl", "to": "db", "description": "Looks up members in", "technology": "SQL/TCP", "status": "observed", "evidence": [{"file": "api/src/routes/auth.ts", "line": 20}]},
+    {"from": "loan_svc", "to": "notifier", "description": "Requests due-date reminders from", "technology": "function call", "status": "observed", "evidence": [{"file": "api/src/services/loans.ts", "line": 58}]},
+    {"from": "notifier", "to": "mailer", "description": "Sends reminder emails via", "technology": "HTTPS/JSON", "status": "observed", "evidence": [{"file": "api/src/mail/client.ts", "line": 15}]}
+  ]
+}

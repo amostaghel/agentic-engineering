@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "c4-model.schema.json",
+  "title": "C4 Explorer model",
+  "description": "One flat C4 model. Every view (context, container, component, code) is derived from it; relationships between parents are rolled up from child relationships.",
+  "type": "object",
+  "required": ["version", "name", "elements", "relationships"],
+  "properties": {
+    "version": { "const": "1" },
+    "name": { "type": "string" },
+    "description": { "type": "string" },
+    "generatedAt": { "type": "string" },
+    "elements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "type", "name"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+          "type": { "enum": ["person", "system", "container", "component", "code"] },
+          "parent": { "type": "string", "description": "id of the enclosing element. Omit for person/system. container->system, component->container, code->component." },
+          "name": { "type": "string" },
+          "description": { "type": "string" },
+          "technology": { "type": "string" },
+          "external": { "type": "boolean", "description": "Not owned/deployed by us (see evidence rules)." },
+          "shape": { "enum": ["box", "database", "queue", "webapp", "mobile", "person"] },
+          "tags": { "type": "array", "items": { "type": "string" } },
+          "status": { "enum": ["observed", "inferred"] },
+          "assumption": { "type": "boolean" },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["file"],
+              "properties": { "file": { "type": "string" }, "line": { "type": "integer", "minimum": 1 }, "note": { "type": "string" } }
+            }
+          }
+        }
+      }
+    },
+    "relationships": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["from", "to", "description"],
+        "properties": {
+          "from": { "type": "string" },
+          "to": { "type": "string" },
+          "description": { "type": "string", "description": "A verb phrase. Bare 'Uses'/'Calls'/'Reads' is rejected." },
+          "technology": { "type": "string", "description": "Protocol or mechanism, e.g. HTTPS/JSON, SQL, AMQP." },
+          "status": { "enum": ["observed", "inferred"] },
+          "assumption": { "type": "boolean" },
+          "evidence": { "type": "array", "items": { "type": "object", "required": ["file"], "properties": { "file": { "type": "string" }, "line": { "type": "integer" }, "note": { "type": "string" } } } }
+        }
+      }
+    }
+  }
+}

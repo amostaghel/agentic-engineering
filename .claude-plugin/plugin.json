@@ -1,0 +1,6 @@
+{
+  "name": "c4-explorer",
+  "description": "Map any codebase into one evidence-backed C4 model and explore it level by level in an offline, click-through HTML viewer. Exports Mermaid and Structurizr DSL.",
+  "version": "0.1.0",
+  "license": "MIT"
+}

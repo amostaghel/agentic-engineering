@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Validate a c4-model.json against C4 Explorer's notation and evidence rules.
+
+Usage: validate_model.py path/to/c4-model.json
+Exit 0 = no errors (warnings allowed). Exit 1 = errors. Python stdlib only.
+"""
+import json
+import re
+import sys
+
+TYPES = ("person", "system", "container", "component", "code")
+PARENT_OF = {"container": "system", "component": "container", "code": "component"}
+BARE_VERBS = {"uses", "use", "calls", "call", "reads", "read", "writes", "write", "talks to", "connects to"}
+ID_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+
+
+def validate(model):
+    errors, warnings = [], []
+    if not isinstance(model, dict):
+        return ["model must be a JSON object"], []
+    for key in ("version", "name", "elements", "relationships"):
+        if key not in model:
+            errors.append(f"missing top-level key '{key}'")
+    if errors:
+        return errors, warnings
+    if model["version"] != "1":
+        errors.append(f"unsupported version {model['version']!r} (expected '1')")
+
+    elements = {}
+    for i, el in enumerate(model["elements"]):
+        where = f"element[{i}]"
+        eid = el.get("id")
+        if not isinstance(eid, str) or not ID_RE.match(eid):
+            errors.append(f"{where}: id {eid!r} must match {ID_RE.pattern}")
+            continue
+        where = f"element '{eid}'"
+        if eid in elements:
+            errors.append(f"{where}: duplicate id")
+            continue
+        elements[eid] = el
+        if el.get("type") not in TYPES:
+            errors.append(f"{where}: type must be one of {TYPES}")
+        if not el.get("name"):
+            errors.append(f"{where}: missing name")
+
+    for eid, el in elements.items():
+        where = f"element '{eid}'"
+        t = el.get("type")
+        parent = el.get("parent")
+        if t in PARENT_OF:
+            if not parent:
+                errors.append(f"{where}: a {t} needs a parent {PARENT_OF[t]}")
+            elif parent not in elements:
+                errors.append(f"{where}: unknown parent '{parent}'")
+            elif elements[parent].get("type") != PARENT_OF[t]:
+                errors.append(f"{where}: parent '{parent}' must be a {PARENT_OF[t]}, not a {elements[parent].get('type')}")
+        elif parent:
+            errors.append(f"{where}: a {t} must not have a parent")
+        if t in ("container", "component") and not el.get("technology"):
+            errors.append(f"{where}: {t} needs a technology")
+        if t != "person" and not el.get("description"):
+            warnings.append(f"{where}: no description")
+        if not el.get("evidence") and not el.get("assumption"):
+            errors.append(f"{where}: needs evidence[] or assumption:true")
+        if el.get("assumption") and el.get("status") == "observed":
+            errors.append(f"{where}: assumption:true contradicts status 'observed'")
+        if el.get("evidence") and el.get("status") == "inferred" and not el.get("assumption"):
+            warnings.append(f"{where}: inferred from evidence; double-check it is not observed")
+
+    seen = set()
+    touched = set()
+    for i, rel in enumerate(model["relationships"]):
+        where = f"relationship[{i}] {rel.get('from')}->{rel.get('to')}"
+        a, b = rel.get("from"), rel.get("to")
+        for end, name in ((a, "from"), (b, "to")):
+            if end not in elements:
+                errors.append(f"{where}: unknown '{name}' id '{end}'")
+        if a in elements and b in elements:
+            touched.update((a, b))
+            if a == b:
+                errors.append(f"{where}: self-relationship")
+            if elements[a].get("parent") == b or elements[b].get("parent") == a:
+                errors.append(f"{where}: do not relate an element to its own parent/child; nesting already shows containment")
+            ta, tb = elements[a].get("type"), elements[b].get("type")
+            if ta != tb and "code" in (ta, tb) and ta != "component" and tb != "component":
+                warnings.append(f"{where}: code-level relationships normally stay inside one component")
+        desc = (rel.get("description") or "").strip()
+        if not desc:
+            errors.append(f"{where}: missing description")
+        elif desc.lower().rstrip(".") in BARE_VERBS:
+            errors.append(f"{where}: bare '{desc}' is not allowed; say what for (e.g. 'Reads loan rows from')")
+        if not rel.get("technology"):
+            warnings.append(f"{where}: no technology/protocol")
+        if not rel.get("evidence") and not rel.get("assumption"):
+            errors.append(f"{where}: needs evidence[] or assumption:true")
+        key = (a, b, desc)
+        if key in seen:
+            errors.append(f"{where}: duplicate relationship")
+        seen.add(key)
+
+    for eid, el in elements.items():
+        if el.get("type") in ("person", "system", "container", "component") and eid not in touched:
+            children_touched = any(c.get("parent") == eid and cid in touched for cid, c in elements.items())
+            if not children_touched:
+                warnings.append(f"element '{eid}': not connected to anything (orphan)")
+
+    systems = [e for e in elements.values() if e.get("type") == "system" and not e.get("external")]
+    if not systems:
+        errors.append("model needs at least one non-external system")
+    for e in elements.values():
+        if e.get("external") and e.get("type") in ("container", "component", "code"):
+            errors.append(f"element '{e['id']}': only people and systems can be external")
+    return errors, warnings
+
+
+def main(argv):
+    if len(argv) != 2:
+        print(__doc__)
+        return 2
+    try:
+        with open(argv[1], encoding="utf-8") as f:
+            model = json.load(f)
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"ERROR: cannot read {argv[1]}: {exc}")
+        return 1
+    errors, warnings = validate(model)
+    for w in warnings:
+        print(f"WARN  {w}")
+    for e in errors:
+        print(f"ERROR {e}")
+    n = len(model.get("elements", [])) if isinstance(model, dict) else 0
+    print(f"{n} elements, {len(errors)} errors, {len(warnings)} warnings")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

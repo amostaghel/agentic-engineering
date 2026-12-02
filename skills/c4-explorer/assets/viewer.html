@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>C4 Explorer</title>
+<style>
+:root{--bg:#f6f7f9;--panel:#fff;--text:#1b1f24;--muted:#5d6672;--line:#d6dae0;--accent:#1168bd}
+body[data-theme=dark]{--bg:#14171c;--panel:#1c2027;--text:#e6e9ee;--muted:#98a2b0;--line:#2e3540;--accent:#6cb2f5}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;background:var(--bg);color:var(--text);display:flex;flex-direction:column}
+header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:8px 14px;background:var(--panel);border-bottom:1px solid var(--line)}
+header h1{font-size:15px;margin:0 6px 0 0}
+#crumbs{display:flex;flex-wrap:wrap;gap:4px;align-items:center;flex:1;min-width:200px}
+#crumbs button{background:none;border:0;color:var(--accent);cursor:pointer;font:inherit;padding:2px 4px;border-radius:4px}
+#crumbs button:hover{background:var(--bg)}
+#crumbs span.cur{font-weight:600;padding:2px 4px}
+#crumbs .sep{color:var(--muted)}
+.tools{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.tools button,.tools label{background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:4px 9px;font:inherit;cursor:pointer}
+.tools button:hover{border-color:var(--accent)}
+.tools label{display:flex;gap:5px;align-items:center}
+#searchwrap{position:relative}
+#search{background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:4px 9px;width:200px;font:inherit}
+#results{position:absolute;top:100%;left:0;right:0;z-index:20;background:var(--panel);border:1px solid var(--line);border-radius:6px;margin-top:3px;display:none;max-height:300px;overflow:auto;min-width:260px}
+#results div{padding:6px 10px;cursor:pointer}
+#results div:hover,#results div.act{background:var(--bg)}
+#results small{color:var(--muted);display:block}
+main{flex:1;display:flex;min-height:0}
+#stage{flex:1;position:relative;min-width:0}
+#svg{width:100%;height:100%;display:block;cursor:grab}
+#svg.drag{cursor:grabbing}
+#level{position:absolute;left:14px;top:10px;color:var(--muted);font-size:12px;pointer-events:none}
+#level b{color:var(--text);font-size:15px;display:block}
+#hint{position:absolute;left:14px;bottom:10px;color:var(--muted);font-size:12px;pointer-events:none}
+#panel{width:330px;border-left:1px solid var(--line);background:var(--panel);overflow:auto;padding:14px}
+#panel h2{font-size:16px;margin:0 0 2px}
+#panel .kind{color:var(--muted);font-size:12px;margin-bottom:8px}
+#panel h3{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:14px 0 4px}
+#panel ul{list-style:none;margin:0;padding:0}
+#panel li{padding:4px 0;border-bottom:1px solid var(--line);font-size:13px}
+#panel a{color:var(--accent);cursor:pointer;text-decoration:none}
+#panel a:hover{text-decoration:underline}
+#panel code{font-size:12px}
+.badge{display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;margin-right:4px}
+.b-obs{background:#d9f2e1;color:#15603a}.b-inf{background:#fdecc8;color:#7a4b00}.b-ext{background:#e3e5e8;color:#444}
+.btn{display:inline-block;margin-top:10px;background:var(--accent);color:#fff;border:0;border-radius:6px;padding:6px 12px;cursor:pointer;font:inherit}
+footer{display:flex;gap:16px;flex-wrap:wrap;padding:6px 14px;background:var(--panel);border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
+footer i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+@media(max-width:800px){#panel{display:none}}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">C4 Explorer</h1>
+  <nav id="crumbs" aria-label="Breadcrumb"></nav>
+  <div class="tools">
+    <div id="searchwrap"><input id="search" placeholder="Search elements  ( / )" autocomplete="off"><div id="results"></div></div>
+    <label><input type="checkbox" id="fExt"> hide external</label>
+    <label><input type="checkbox" id="fAssume"> highlight assumptions</label>
+    <button id="bUp" title="Up one level (Esc)">▲ Up</button>
+    <button id="bFit" title="Fit to screen (F)">Fit</button>
+    <button id="bSvg">SVG</button>
+    <button id="bPng">PNG</button>
+    <button id="bTheme">Theme</button>
+  </div>
+</header>
+<main>
+  <div id="stage"><svg id="svg" xmlns="http://www.w3.org/2000/svg"></svg><div id="level"></div><div id="hint">Click a box to drill in · ⓘ for details · drag to pan · scroll to zoom · Esc = up</div></div>
+  <aside id="panel"></aside>
+</main>
+<footer id="legend"></footer>
+
+<script>
+const MODEL = /*MODEL_START*/{"version":"1","name":"Empty model","elements":[],"relationships":[]}/*MODEL_END*/;
+
+// ---------- model indexes ----------
+const M = MODEL;
+const els = new Map(M.elements.map(e => [e.id, e]));
+const kids = new Map();
+M.elements.forEach(e => { if (e.parent) { if (!kids.has(e.parent)) kids.set(e.parent, []); kids.get(e.parent).push(e.id); } });
+const topLevel = M.elements.filter(e => !e.parent).map(e => e.id);
+const chainCache = new Map();
+function chain(id) {
+  if (chainCache.has(id)) return chainCache.get(id);
+  const c = []; let e = els.get(id);
+  while (e) { c.unshift(e.id); e = e.parent ? els.get(e.parent) : null; }
+  chainCache.set(id, c); return c;
+}
+function subtree(id) { const out = new Set([id]); (kids.get(id) || []).forEach(k => subtree(k).forEach(x => out.add(x))); return out; }
+const TYPE_LABEL = { person: 'Person', system: 'Software System', container: 'Container', component: 'Component', code: 'Code' };
+const isUncertain = o => !!(o && (o.assumption || o.status === 'inferred'));
+
+// ---------- theme ----------
+const THEMES = {
+  light: { bg: '#f6f7f9', text: '#1b1f24', edge: '#555d68', label: '#ffffff', labelText: '#333', boundary: '#8a93a0' },
+  dark: { bg: '#14171c', text: '#e6e9ee', edge: '#9aa4b2', label: '#1c2027', labelText: '#d5dae1', boundary: '#6b7684' }
+};
+const FILL = { person: '#08427b', system: '#1168bd', container: '#438dd5', component: '#85bbf0', code: '#c9e2f7', external: '#8a8d91' };
+const INK = { person: '#fff', system: '#fff', container: '#fff', component: '#0b2540', code: '#0b2540', external: '#fff' };
+let theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+const T = () => THEMES[theme];
+
+// ---------- routing ----------
+function parseHash() {
+  const m = location.hash.replace(/^#\/?/, '').split('/');
+  const focus = m[0] && els.has(m[0]) ? m[0] : null;
+  const sel = m[1] && els.has(m[1]) ? m[1] : null;
+  return { focus, sel };
+}
+function go(focus, sel) { location.hash = '#/' + (focus || '') + (sel ? '/' + sel : ''); }
+function goToElement(id) { const e = els.get(id); go(e.parent || null, id); }
+
+// ---------- view computation ----------
+function computeView(focus) {
+  const fchain = focus ? chain(focus) : [];
+  const rep = id => {
+    const c = chain(id);
+    if (!focus) return c[0];
+    if (c.length > fchain.length && fchain.every((x, i) => c[i] === x)) return c[fchain.length];
+    for (let i = 0; i < c.length; i++) if (c[i] !== fchain[i]) return c[i];
+    return null;
+  };
+  const hideExt = document.getElementById('fExt').checked;
+  const inside = focus ? new Set(kids.get(focus) || []) : new Set(topLevel);
+  const agg = new Map();
+  M.relationships.forEach(r => {
+    const a = rep(r.from), b = rep(r.to);
+    if (!a || !b || a === b) return;
+    if (!inside.has(a) && !inside.has(b)) return; // only relationships that touch what we are opening
+    if (hideExt && (els.get(a).external || els.get(b).external)) return;
+    const key = a + '|' + b;
+    if (!agg.has(key)) agg.set(key, { a, b, rels: [] });
+    agg.get(key).rels.push(r);
+  });
+  const edges = [...agg.values()];
+  const nodes = new Set();
+  inside.forEach(id => { if (!(hideExt && els.get(id).external)) nodes.add(id); });
+  edges.forEach(e => { nodes.add(e.a); nodes.add(e.b); });
+  return { focus, nodes: [...nodes], inside, edges };
+}
+
+// ---------- layout ----------
+const W = 230, H = 118, GX = 70, GY = 120, PAD = 30;
+function layout(view) {
+  const { nodes, inside, edges, focus } = view;
+  const pos = new Map();
+  const ins = nodes.filter(n => inside.has(n));
+  const outs = nodes.filter(n => !inside.has(n));
+  const rank = new Map(ins.map(n => [n, 0]));
+  for (let it = 0; it < ins.length; it++) {
+    let ch = false;
+    edges.forEach(e => {
+      if (rank.has(e.a) && rank.has(e.b) && rank.get(e.b) < rank.get(e.a) + 1 && rank.get(e.a) + 1 < ins.length) { rank.set(e.b, rank.get(e.a) + 1); ch = true; }
+    });
+    if (!ch) break;
+  }
+  const rows = [];
+  const top = [], bottom = [];
+  outs.forEach(n => {
+    const toIn = edges.some(e => e.a === n && inside.has(e.b));
+    const fromIn = edges.some(e => e.b === n && inside.has(e.a));
+    (toIn && !fromIn ? top : bottom).push(n);
+  });
+  if (top.length) rows.push(top);
+  const maxRank = Math.max(-1, ...ins.map(n => rank.get(n)));
+  const firstInside = rows.length;
+  for (let r = 0; r <= maxRank; r++) rows.push(ins.filter(n => rank.get(n) === r));
+  const lastInside = rows.length - 1;
+  if (bottom.length) rows.push(bottom);
+  const maxCols = Math.max(1, ...rows.map(r => r.length));
+  const totalW = maxCols * (W + GX) - GX;
+  const place = () => {
+    let y = 0;
+    rows.forEach((row, ri) => {
+      if (focus && ri === firstInside && ri > 0) y += PAD * 2;
+      if (focus && ri === lastInside + 1 && bottom.length) y += PAD * 2;
+      const startX = (totalW - (row.length * (W + GX) - GX)) / 2;
+      row.forEach((n, i) => pos.set(n, { x: startX + i * (W + GX), y }));
+      y += H + GY;
+    });
+  };
+  place();
+  for (let pass = 0; pass < 3; pass++) {
+    rows.forEach(row => {
+      const bary = n => {
+        const xs = [];
+        edges.forEach(e => { const o = e.a === n ? e.b : e.b === n ? e.a : null; if (o && pos.has(o) && !row.includes(o)) xs.push(pos.get(o).x); });
+        return xs.length ? xs.reduce((s, v) => s + v, 0) / xs.length : pos.get(n).x;
+      };
+      row.sort((p, q) => bary(p) - bary(q));
+    });
+    place();
+  }
+  let boundary = null;
+  if (focus && ins.length) {
+    const xs = ins.map(n => pos.get(n).x), ys = ins.map(n => pos.get(n).y);
+    boundary = { x: Math.min(...xs) - PAD, y: Math.min(...ys) - PAD - 14, w: Math.max(...xs) + W - Math.min(...xs) + PAD * 2, h: Math.max(...ys) + H - Math.min(...ys) + PAD * 2 + 14 };
+  }
+  return { pos, boundary };
+}
+
+// ---------- svg helpers ----------
+const NS = 'http://www.w3.org/2000/svg';
+function el(name, attrs, parent, text) {
+  const n = document.createElementNS(NS, name);
+  for (const k in attrs) n.setAttribute(k, attrs[k]);
+  if (text != null) n.textContent = text;
+  if (parent) parent.appendChild(n);
+  return n;
+}
+function wrap(text, max, maxLines) {
+  const words = String(text || '').split(/\s+/).filter(Boolean); const lines = []; let cur = '';
+  for (const w of words) {
+    if ((cur + ' ' + w).trim().length > max) { if (cur) lines.push(cur); cur = w; } else cur = (cur + ' ' + w).trim();
+  }
+  if (cur) lines.push(cur);
+  if (lines.length > maxLines) { lines.length = maxLines; lines[maxLines - 1] = lines[maxLines - 1].replace(/.{0,3}$/, '…'); }
+  return lines;
+}
+function clip(p, tx, ty) {
+  const cx = p.x + W / 2, cy = p.y + H / 2, dx = tx - cx, dy = ty - cy;
+  if (!dx && !dy) return { x: cx, y: cy };
+  const t = Math.min(dx ? (W / 2 + 3) / Math.abs(dx) : Infinity, dy ? (H / 2 + 3) / Math.abs(dy) : Infinity);
+  return { x: cx + dx * t, y: cy + dy * t };
+}
+
+// ---------- state ----------
+const svg = document.getElementById('svg');
+let vb = { x: 0, y: 0, w: 1000, h: 600 }, contentBox = { x: 0, y: 0, w: 1000, h: 600 };
+let cur = { focus: null, sel: null }, drawn = null;
+
+function setVB() { svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`); }
+function fit() {
+  const r = svg.getBoundingClientRect(); const m = 50;
+  let w = contentBox.w + m * 2, h = contentBox.h + m * 2;
+  const ar = r.width / Math.max(r.height, 1);
+  if (w / h < ar) w = h * ar; else h = w / ar;
+  vb = { x: contentBox.x + contentBox.w / 2 - w / 2, y: contentBox.y + contentBox.h / 2 - h / 2, w, h };
+  setVB();
+}
+
+// ---------- render ----------
+function nodeFill(e) { return e.external ? FILL.external : FILL[e.type]; }
+function nodeInk(e) { return e.external ? INK.external : INK[e.type]; }
+
+function drawNode(parent, id, p, view) {
+  const e = els.get(id);
+  const g = el('g', { class: 'node', 'data-id': id, transform: `translate(${p.x},${p.y})`, style: 'cursor:pointer' }, parent);
+  const fill = nodeFill(e), ink = nodeInk(e), shape = e.shape || (e.type === 'person' ? 'person' : 'box');
+  const stroke = 'rgba(0,0,0,.28)';
+  if (shape === 'person') {
+    el('circle', { cx: W / 2, cy: -4, r: 17, fill, stroke }, g);
+    el('rect', { width: W, height: H, rx: 14, fill, stroke }, g);
+  } else if (shape === 'database') {
+    el('path', { d: `M0,14 L0,${H - 14} A${W / 2},14 0 0 0 ${W},${H - 14} L${W},14 A${W / 2},14 0 0 0 0,14 Z`, fill, stroke }, g);
+    el('ellipse', { cx: W / 2, cy: 14, rx: W / 2, ry: 14, fill, stroke }, g);
+  } else if (shape === 'queue') {
+    el('rect', { width: W, height: H, rx: 44, fill, stroke }, g);
+  } else if (shape === 'mobile') {
+    el('rect', { width: W, height: H, rx: 26, fill, stroke }, g);
+  } else {
+    el('rect', { width: W, height: H, rx: 8, fill, stroke }, g);
+    if (shape === 'webapp') {
+      el('line', { x1: 0, y1: 18, x2: W, y2: 18, stroke }, g);
+      [10, 22, 34].forEach(cx => el('circle', { cx, cy: 9, r: 3, fill: ink, opacity: .6 }, g));
+    }
+  }
+  const kind = e.type === 'person' ? '[Person]' : e.type === 'system' ? `[Software System${e.external ? ', external' : ''}]` : `[${TYPE_LABEL[e.type]}${e.technology ? ': ' + e.technology : ''}]`;
+  const y0 = shape === 'database' ? 40 : shape === 'webapp' ? 38 : 30;
+  const common = { 'text-anchor': 'middle', fill: ink, 'pointer-events': 'none', 'font-family': 'system-ui,sans-serif' };
+  wrap(e.name, 24, 2).forEach((l, i) => el('text', { ...common, x: W / 2, y: y0 + i * 17, 'font-size': 15, 'font-weight': 700 }, g, l));
+  const nameLines = Math.min(2, wrap(e.name, 24, 2).length);
+  let y = y0 + nameLines * 17 - 2;
+  wrap(kind, 34, 1).forEach(l => { el('text', { ...common, x: W / 2, y, 'font-size': 11, opacity: .85 }, g, l); y += 15; });
+  wrap(e.description, 34, 2).forEach(l => { el('text', { ...common, x: W / 2, y, 'font-size': 11 }, g, l); y += 13; });
+  el('title', {}, g, `${e.name}\n${e.description || ''}`);
+  const nk = (kids.get(id) || []).length;
+  if (nk && view.drillable.has(id)) el('text', { x: W - 10, y: H - 8, 'text-anchor': 'end', 'font-size': 11, fill: ink, 'font-weight': 700, 'pointer-events': 'none' }, g, `▸ ${nk}`);
+  if (isUncertain(e)) {
+    el('circle', { cx: W - 12, cy: 12, r: 9, fill: '#f5b73b', stroke: 'rgba(0,0,0,.35)' }, g);
+    el('text', { x: W - 12, y: 16, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 700, fill: '#3b2a00', 'pointer-events': 'none' }, g, '?');
+  }
+  const info = el('g', { class: 'info', transform: `translate(12,${H - 14})` }, g);
+  el('circle', { r: 8, fill: 'rgba(255,255,255,.25)', stroke: ink, 'stroke-opacity': .6 }, info);
+  el('text', { y: 4, 'text-anchor': 'middle', 'font-size': 11, 'font-weight': 700, fill: ink, 'pointer-events': 'none' }, info, 'i');
+  info.addEventListener('click', ev => { ev.stopPropagation(); go(cur.focus, id); });
+  g.addEventListener('click', () => {
+    if (view.drillable.has(id) && (kids.get(id) || []).length) go(id, null);
+    else go(cur.focus, id);
+  });
+  g.dataset.uncertain = isUncertain(e) ? '1' : '';
+  return g;
+}
+
+function render() {
+  cur = parseHash();
+  const view = computeView(cur.focus);
+  // drillable: nodes that have children (any visible node can be opened)
+  view.drillable = new Set(view.nodes);
+  const { pos, boundary } = layout(view);
+  const t = T();
+  svg.innerHTML = '';
+  const defs = el('defs', {}, svg);
+  const mk = el('marker', { id: 'arrow', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 8, markerHeight: 8, orient: 'auto-start-reverse' }, defs);
+  el('path', { d: 'M0,0 L10,5 L0,10 z', fill: t.edge }, mk);
+  el('rect', { id: 'bgrect', x: -5000, y: -5000, width: 10000, height: 10000, fill: t.bg }, svg);
+  const gAll = el('g', { id: 'content' }, svg);
+  if (boundary) {
+    el('rect', { x: boundary.x, y: boundary.y, width: boundary.w, height: boundary.h, rx: 14, fill: 'none', stroke: t.boundary, 'stroke-dasharray': '8 6', 'stroke-width': 1.5 }, gAll);
+    const f = els.get(cur.focus);
+    el('text', { x: boundary.x + 14, y: boundary.y + 20, 'font-size': 13, 'font-weight': 700, fill: t.text, 'font-family': 'system-ui,sans-serif' }, gAll, `${f.name}`);
+    el('text', { x: boundary.x + 14, y: boundary.y + 35, 'font-size': 11, fill: t.boundary, 'font-family': 'system-ui,sans-serif' }, gAll, `[${TYPE_LABEL[f.type]}${f.technology ? ': ' + f.technology : ''}]`);
+  }
+  const gEdges = el('g', {}, gAll), gNodes = el('g', {}, gAll), gLabels = el('g', {}, gAll);
+  const pairs = new Set(view.edges.map(e => e.a + '|' + e.b));
+  const edgeEls = [];
+  view.edges.forEach(e => {
+    const pa = pos.get(e.a), pb = pos.get(e.b);
+    const ca = { x: pa.x + W / 2, y: pa.y + H / 2 }, cb = { x: pb.x + W / 2, y: pb.y + H / 2 };
+    const mx = (ca.x + cb.x) / 2, my = (ca.y + cb.y) / 2;
+    let off = 0;
+    if (pairs.has(e.b + '|' + e.a)) off = e.a < e.b ? 26 : -26;
+    if (Math.abs(ca.y - cb.y) < 5) off += 55;
+    const dx = cb.x - ca.x, dy = cb.y - ca.y, len = Math.hypot(dx, dy) || 1;
+    const c = { x: mx + (-dy / len) * off, y: my + (dx / len) * off };
+    const s = clip(pa, c.x, c.y), d = clip(pb, c.x, c.y);
+    const unc = e.rels.some(isUncertain);
+    const path = el('path', { d: `M${s.x},${s.y} Q${c.x},${c.y} ${d.x},${d.y}`, fill: 'none', stroke: t.edge, 'stroke-width': 1.6, 'marker-end': 'url(#arrow)', 'stroke-dasharray': unc ? '6 4' : '' }, gEdges);
+    const lx = 0.25 * s.x + 0.5 * c.x + 0.25 * d.x, ly = 0.25 * s.y + 0.5 * c.y + 0.25 * d.y;
+    const first = e.rels[0];
+    const more = e.rels.length > 1 ? ` (+${e.rels.length - 1} more)` : '';
+    const l1 = wrap(first.description + more, 30, 2);
+    const l2 = first.technology ? `[${first.technology}]` : '';
+    const lines = [...l1, ...(l2 ? [l2] : [])];
+    const bw = Math.max(...lines.map(l => l.length)) * 6.2 + 12, bh = lines.length * 13 + 6;
+    const lg = el('g', { transform: `translate(${lx},${ly})`, style: 'cursor:help' }, gLabels);
+    el('rect', { x: -bw / 2, y: -bh / 2, width: bw, height: bh, rx: 4, fill: t.label, opacity: .92 }, lg);
+    lines.forEach((l, i) => el('text', { x: 0, y: -bh / 2 + 13 + i * 13 - 2, 'text-anchor': 'middle', 'font-size': 11, 'font-family': 'system-ui,sans-serif', fill: t.labelText, 'font-style': i >= l1.length ? 'italic' : 'normal' }, lg, l));
+    el('title', {}, lg, e.rels.map(r => `${els.get(r.from).name} → ${els.get(r.to).name}: ${r.description}${r.technology ? ' [' + r.technology + ']' : ''}`).join('\n'));
+    edgeEls.push({ e, path, lg });
+  });
+  const nodeEls = new Map();
+  view.nodes.forEach(id => nodeEls.set(id, drawNode(gNodes, id, pos.get(id), view)));
+
+  // content box
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  pos.forEach(p => { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y - 20); x1 = Math.max(x1, p.x + W); y1 = Math.max(y1, p.y + H); });
+  if (boundary) { x0 = Math.min(x0, boundary.x); y0 = Math.min(y0, boundary.y); x1 = Math.max(x1, boundary.x + boundary.w); y1 = Math.max(y1, boundary.y + boundary.h); }
+  if (!view.nodes.length) {
+    x0 = 0; y0 = 0; x1 = 600; y1 = 200;
+    const f = cur.focus ? els.get(cur.focus).name : 'this model';
+    el('text', { x: 300, y: 100, 'text-anchor': 'middle', fill: t.text, 'font-size': 16, 'font-family': 'system-ui,sans-serif' }, gAll, `No deeper detail recorded for ${f}.`);
+  }
+  contentBox = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  drawn = { view, nodeEls, edgeEls };
+  applyHighlight();
+  fit();
+  renderChrome();
+  renderPanel();
+}
+
+function applyHighlight() {
+  if (!drawn) return;
+  const { nodeEls, edgeEls } = drawn;
+  const assume = document.getElementById('fAssume').checked;
+  const sel = cur.sel;
+  const near = new Set();
+  if (sel && nodeEls.has(sel)) { near.add(sel); edgeEls.forEach(({ e }) => { if (e.a === sel) near.add(e.b); if (e.b === sel) near.add(e.a); }); }
+  nodeEls.forEach((g, id) => {
+    let o = 1;
+    if (sel && nodeEls.has(sel) && !near.has(id)) o = 0.28;
+    if (assume && !isUncertain(els.get(id))) o = Math.min(o, 0.28);
+    g.setAttribute('opacity', o);
+    const r = g.firstElementChild.tagName === 'circle' ? g.children[1] : g.firstElementChild;
+    if (id === sel) { r.setAttribute('stroke', '#f5b73b'); r.setAttribute('stroke-width', 4); }
+  });
+  edgeEls.forEach(({ e, path, lg }) => {
+    let o = 1;
+    if (sel && nodeEls.has(sel) && e.a !== sel && e.b !== sel) o = 0.15;
+    if (assume && !e.rels.some(isUncertain)) o = Math.min(o, 0.15);
+    path.setAttribute('opacity', o); lg.setAttribute('opacity', o);
+  });
+}
+
+// ---------- chrome ----------
+const LEVEL_NAME = { null: 'System Context', system: 'Container view', container: 'Component view', component: 'Code view' };
+function renderChrome() {
+  document.getElementById('title').textContent = M.name;
+  document.title = `${M.name} · C4 Explorer`;
+  const c = document.getElementById('crumbs'); c.innerHTML = '';
+  const parts = cur.focus ? chain(cur.focus) : [];
+  const add = (label, focus, last) => {
+    if (last) { const s = document.createElement('span'); s.className = 'cur'; s.textContent = label; c.appendChild(s); }
+    else { const b = document.createElement('button'); b.textContent = label; b.onclick = () => go(focus, null); c.appendChild(b); const sp = document.createElement('span'); sp.className = 'sep'; sp.textContent = '›'; c.appendChild(sp); }
+  };
+  add('Context', null, !parts.length);
+  parts.forEach((id, i) => add(els.get(id).name, id, i === parts.length - 1));
+  const ft = cur.focus ? els.get(cur.focus).type : null;
+  const lv = document.getElementById('level');
+  lv.innerHTML = '';
+  const b = document.createElement('b'); b.textContent = LEVEL_NAME[ft] || 'Detail'; lv.appendChild(b);
+  lv.appendChild(document.createTextNode(cur.focus ? els.get(cur.focus).name : M.name));
+  document.getElementById('bUp').disabled = !cur.focus;
+  document.getElementById('bUp').style.opacity = cur.focus ? 1 : .4;
+}
+
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function evLink(ev) {
+  const label = ev.file + (ev.line ? ':' + ev.line : '');
+  if (M.root) return `<a href="vscode://file/${encodeURI(M.root.replace(/\/$/, '') + '/' + ev.file)}${ev.line ? ':' + ev.line : ''}" title="Open in VS Code"><code>${esc(label)}</code></a>${ev.note ? ' — ' + esc(ev.note) : ''}`;
+  return `<code>${esc(label)}</code>${ev.note ? ' — ' + esc(ev.note) : ''}`;
+}
+function renderPanel() {
+  const p = document.getElementById('panel');
+  const id = cur.sel || cur.focus;
+  if (!id) {
+    const sys = M.elements.filter(e => e.type === 'system' && !e.external).length;
+    p.innerHTML = `<h2>${esc(M.name)}</h2><div class="kind">C4 model</div><p>${esc(M.description || '')}</p><p style="color:var(--muted)">${M.elements.length} elements · ${M.relationships.length} relationships · ${sys} system(s) in scope.</p><p>Click any box to drill into the next level. Dashed arrows and the amber <b>?</b> mark things that were inferred rather than observed in the code.</p>`;
+    return;
+  }
+  const e = els.get(id);
+  const sub = subtree(id);
+  const rels = [];
+  M.relationships.forEach(r => {
+    const fi = sub.has(r.from), ti = sub.has(r.to);
+    if (fi !== ti) rels.push({ r, dir: fi ? 'out' : 'in', other: fi ? r.to : r.from });
+  });
+  const nk = (kids.get(id) || []).length;
+  let h = `<h2>${esc(e.name)}</h2><div class="kind">${TYPE_LABEL[e.type]}${e.technology ? ' · ' + esc(e.technology) : ''}</div>`;
+  h += `<span class="badge ${isUncertain(e) ? 'b-inf' : 'b-obs'}">${isUncertain(e) ? (e.assumption ? 'assumption' : 'inferred') : 'observed'}</span>`;
+  if (e.external) h += '<span class="badge b-ext">external</span>';
+  if (e.description) h += `<p>${esc(e.description)}</p>`;
+  if (nk && id !== cur.focus) h += `<button class="btn" id="drill">Open ${esc(e.name)} ▸ (${nk})</button>`;
+  h += '<h3>Evidence</h3>';
+  h += e.evidence && e.evidence.length ? `<ul>${e.evidence.map(v => `<li>${evLink(v)}</li>`).join('')}</ul>` : '<p style="color:var(--muted)">None — marked as an assumption. Confirm before relying on it.</p>';
+  h += `<h3>Relationships (${rels.length})</h3>`;
+  h += rels.length ? '<ul>' + rels.slice(0, 40).map((x, i) => `<li>${x.dir === 'out' ? '→' : '←'} <a data-o="${esc(x.other)}">${esc(els.get(x.other).name)}</a><br><span style="color:var(--muted)">${esc(x.r.description)}${x.r.technology ? ' [' + esc(x.r.technology) + ']' : ''}</span></li>`).join('') + '</ul>' : '<p style="color:var(--muted)">No relationships crossing this element’s boundary.</p>';
+  p.innerHTML = h;
+  const d = document.getElementById('drill'); if (d) d.onclick = () => go(id, null);
+  p.querySelectorAll('a[data-o]').forEach(a => a.onclick = () => goToElement(a.dataset.o));
+}
+
+function renderLegend() {
+  const items = [['person', 'Person'], ['system', 'Software system'], ['container', 'Container'], ['component', 'Component'], ['code', 'Code'], ['external', 'External']];
+  document.getElementById('legend').innerHTML = items.map(([k, l]) => `<span><i style="background:${FILL[k]}"></i>${l}</span>`).join('') + '<span>--- dashed = inferred</span><span><b style="color:#c98a00">?</b> = assumption</span>';
+}
+
+// ---------- interactions ----------
+document.getElementById('bUp').onclick = up;
+function up() { if (!cur.focus) return; const p = els.get(cur.focus).parent || null; go(p, cur.focus); }
+document.getElementById('bFit').onclick = fit;
+document.getElementById('fExt').onchange = render;
+document.getElementById('fAssume').onchange = applyHighlight;
+document.getElementById('bTheme').onclick = () => { theme = theme === 'dark' ? 'light' : 'dark'; document.body.dataset.theme = theme; render(); };
+addEventListener('hashchange', render);
+addEventListener('resize', fit);
+addEventListener('keydown', ev => {
+  if (ev.target.tagName === 'INPUT') { if (ev.key === 'Escape') { ev.target.blur(); hideResults(); } return; }
+  if (ev.key === 'Escape') up();
+  else if (ev.key === '/') { ev.preventDefault(); document.getElementById('search').focus(); }
+  else if (ev.key === 'f' || ev.key === 'F') fit();
+});
+
+// pan & zoom
+let dragging = null;
+svg.addEventListener('mousedown', ev => { if (ev.target.closest('.node')) return; dragging = { x: ev.clientX, y: ev.clientY, vb: { ...vb } }; svg.classList.add('drag'); });
+addEventListener('mousemove', ev => {
+  if (!dragging) return;
+  const r = svg.getBoundingClientRect(), k = vb.w / r.width;
+  vb.x = dragging.vb.x - (ev.clientX - dragging.x) * k; vb.y = dragging.vb.y - (ev.clientY - dragging.y) * k; setVB();
+});
+addEventListener('mouseup', () => { dragging = null; svg.classList.remove('drag'); });
+svg.addEventListener('wheel', ev => {
+  ev.preventDefault();
+  const r = svg.getBoundingClientRect(), f = Math.exp(ev.deltaY * 0.0012);
+  const mx = vb.x + (ev.clientX - r.left) / r.width * vb.w, my = vb.y + (ev.clientY - r.top) / r.height * vb.h;
+  vb = { x: mx - (mx - vb.x) * f, y: my - (my - vb.y) * f, w: vb.w * f, h: vb.h * f }; setVB();
+}, { passive: false });
+
+// search
+const sInput = document.getElementById('search'), sRes = document.getElementById('results');
+function hideResults() { sRes.style.display = 'none'; }
+sInput.addEventListener('input', () => {
+  const q = sInput.value.trim().toLowerCase();
+  if (!q) return hideResults();
+  const hits = M.elements.filter(e => [e.name, e.description, e.technology, e.id].join(' ').toLowerCase().includes(q)).slice(0, 8);
+  sRes.innerHTML = '';
+  hits.forEach(e => {
+    const d = document.createElement('div');
+    d.innerHTML = `${esc(e.name)}<small>${TYPE_LABEL[e.type]}${e.parent ? ' in ' + esc(els.get(e.parent).name) : ''}</small>`;
+    d.onclick = () => { hideResults(); sInput.value = ''; goToElement(e.id); };
+    sRes.appendChild(d);
+  });
+  sRes.style.display = hits.length ? 'block' : 'none';
+});
+sInput.addEventListener('keydown', ev => { if (ev.key === 'Enter') { const f = sRes.firstElementChild; if (f) f.click(); } });
+document.addEventListener('click', ev => { if (!ev.target.closest('#searchwrap')) hideResults(); });
+
+// export
+function serialize() {
+  const clone = svg.cloneNode(true);
+  const b = contentBox, m = 40;
+  clone.setAttribute('viewBox', `${b.x - m} ${b.y - m} ${b.w + m * 2} ${b.h + m * 2}`);
+  clone.setAttribute('width', b.w + m * 2); clone.setAttribute('height', b.h + m * 2);
+  const bg = clone.querySelector('#bgrect'); if (bg) { bg.setAttribute('x', b.x - m); bg.setAttribute('y', b.y - m); bg.setAttribute('width', b.w + m * 2); bg.setAttribute('height', b.h + m * 2); }
+  return { text: new XMLSerializer().serializeToString(clone), w: b.w + m * 2, h: b.h + m * 2 };
+}
+function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
+const baseName = () => `c4-${(cur.focus || 'context')}`;
+document.getElementById('bSvg').onclick = () => download(new Blob([serialize().text], { type: 'image/svg+xml' }), baseName() + '.svg');
+document.getElementById('bPng').onclick = () => {
+  const s = serialize(), img = new Image();
+  img.onload = () => { const c = document.createElement('canvas'); c.width = s.w * 2; c.height = s.h * 2; const x = c.getContext('2d'); x.scale(2, 2); x.drawImage(img, 0, 0, s.w, s.h); c.toBlob(b => download(b, baseName() + '.png')); };
+  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(s.text);
+};
+
+document.body.dataset.theme = theme;
+renderLegend();
+render();
+</script>
+</body>
+</html>

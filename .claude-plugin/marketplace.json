@@ -1,0 +1,12 @@
+{
+  "name": "c4-explorer-marketplace",
+  "owner": { "name": "c4-explorer" },
+  "plugins": [
+    {
+      "name": "c4-explorer",
+      "source": "./",
+      "description": "Interactive C4 architecture explorer skill: scan a codebase, build one model, click through every level.",
+      "version": "0.1.0"
+    }
+  ]
+}
