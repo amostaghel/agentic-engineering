@@ -54,8 +54,13 @@ There is **no cap**. The goal is a complete picture of the codebase, so you deci
    It reads every function body, follows imports (relative, `@/` aliases, barrel re-exports, Python modules), and writes one relationship per caller/callee pair with the call-site line, marked `generated`, with a `confidence` (`high` = same file or import-resolved; `medium` = unique name, drawn dashed). Ambiguous names and external packages are skipped, never guessed. It also tags code nothing references (`unreferenced`, `tests_only`) and prints the most-called functions. Re-running replaces earlier generated relationships.
 5. **Database layer (if the repo has SQL migrations):** make sure the model has a database container, then run `python3 -I scripts/find_db.py docs/architecture/c4/c4-model.json --root "$PWD"`. It replays every `.sql` file, adds one component per table and view (columns, policies and triggers as code elements) plus a "Database functions" component, links tables by foreign key, links application code to the tables it reads and writes (`.from()`, `.rpc()`), and writes `db_*` findings: RLS off, open policies, SECURITY DEFINER without search_path, tables created outside migrations, tables the code uses that no migration creates, tables nothing references. Run it after `generate_code_level.py` (it needs the code elements) and re-run it whenever that is re-run.
 6. **Overlaps:** `python3 -I scripts/find_overlaps.py ...` writes the duplicate, similar-name and competing-mechanism findings (it keeps the `db_*` ones).
-7. **Extras by hand (optional):** add relationships for flows the finder cannot see (events, DB-mediated, dynamic dispatch), citing the line. A hand-written relationship for the same pair wins over a generated one.
-8. Re-run the validator.
+7. **More analysis layers (each writes findings into the model; run any or all, re-running replaces that layer's findings):**
+   - `find_deps.py`: declared vs imported packages, two libraries for one job, version drift.
+   - `find_cycles.py`: import loops between files, call loops between components (run after `find_calls.py`).
+   - `find_churn.py`: git history: most-changed files, files patched again and again, busy files that also have other findings (needs a git repo).
+   - `find_security.py`: hardcoded secrets (never echoed), committed `.env` files, routes and functions with no visible auth, SQL built from strings, eval/innerHTML/shell, TLS off, unverified JWTs, open CORS, secrets in the browser bundle. It is a pattern scan, not a penetration test. Tell the user to rotate any real credential it reports.
+8. **Extras by hand (optional):** add relationships for flows the finder cannot see (events, DB-mediated, dynamic dispatch), citing the line. A hand-written relationship for the same pair wins over a generated one.
+9. Re-run the validator.
 
 The viewer handles very large components itself (compact boxes grouped into a frame per file), so do not split components just to keep them small. Split them only when they mix unrelated responsibilities.
 

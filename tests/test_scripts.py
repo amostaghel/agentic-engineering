@@ -936,6 +936,133 @@ class ChurnTests(unittest.TestCase):
         self.assertIn("git", r.stderr.lower())
 
 
+class SecurityTests(unittest.TestCase):
+    # fake secrets are assembled at runtime so no secret-looking literal sits in this repo
+    AWS = "AKIA" + "ABCDEFGHIJKLMNOP"
+    STRIPE = "sk_" + "live_" + "Ab3dE6gH9jK2mN5pQ8rT1vX4"
+    HIGH = "q8Zr2Lx9Vb4Nw7Ke1Tc6Yh3Ud5Gj0PsA"
+    PEM = "-----BEGIN " + "RSA PRIVATE KEY-----"
+
+    def jwt(self, role):
+        import base64
+        b = lambda o: base64.urlsafe_b64encode(json.dumps(o).encode()).decode().rstrip("=")
+        return b({"alg": "HS256", "typ": "JWT"}) + "." + b({"role": role, "iss": "supabase"}) + ".c2lnbmF0dXJlLXNpZ25hdHVyZS1zaWduYXR1cmU"
+
+    def files(self):
+        return {
+            "src/config.ts": f"export const aws = '{self.AWS}';\nexport const stripe = \"{self.STRIPE}\";\nconst password = \"{self.HIGH}\";\n"
+                             f"const apiKey = 'your-api-key-here';\nconst fromEnv = process.env.STRIPE_KEY;\nexport const svc = '{self.jwt('service_role')}';\nexport const anon = '{self.jwt('anon')}';\n// {self.PEM}\n",
+            ".env": f"STRIPE_SECRET_KEY={self.STRIPE}\nPORT=3000\n",
+            ".env.example": "STRIPE_SECRET_KEY=your-key-here\n",
+            ".env.local": f"OTHER_SECRET={self.HIGH}\nAWS_KEY={self.AWS}\n",
+            "client/src/lib/api.ts": "export const api = http();\nexport const make = (b) => api.post('/api/admin/users', b);\n",
+            "src/routes/api/onboarding.ts": "export const x = 1;\n",
+            "supabase/config.toml": "openai_api_key = \"env(OPENAI_API_KEY)\"\njwt_secret = \"env(AUTH_JWT_SECRET)\"\n",
+            "netlify.toml": "SECRETS_SCAN_OMIT_PATHS = \".netlify/plugins/\"\nsecret_file = \"./keys/server.pem\"\n",
+            "src/server.ts": "import { router } from './r';\nrouter.post('/open', async (req, res) => {\n  await db.insert(req.body);\n  res.json({ ok: true });\n});\n"
+                             "router.post('/secure', requireAuth, async (req, res) => {\n  await db.insert(req.body);\n  res.json({});\n});\n"
+                             "router.delete('/x', (req, res) => {\n  if (!req.user) return res.sendStatus(401);\n  res.json({});\n});\n"
+                             "router.get('/pub', (req, res) => {\n  res.json({});\n});\n"
+                             "const claims = jwt.decode(token);\n",
+            "src/admin.ts": "router.use(requireAuth);\nrouter.post('/admin/thing', async (req, res) => {\n  await db.insert(req.body);\n  res.json({});\n});\n",
+            "netlify/functions/open.ts": "export const handler = async (event) => {\n  const body = JSON.parse(event.body);\n  await save(body);\n  return { statusCode: 200, body: '{}' };\n};\n",
+            "netlify/functions/ok.ts": "export const handler = async (event) => {\n  const h = event.headers.authorization;\n  if (!h) return { statusCode: 401 };\n  return { statusCode: 200 };\n};\n",
+            "supabase/functions/hook/index.ts": "Deno.serve(async (req) => {\n  const sig = req.headers.get('stripe-signature');\n  return new Response('ok', { headers: { 'Access-Control-Allow-Origin': '*' } });\n});\n",
+            "src/db.ts": "export async function a(id) {\n  return db.query(`SELECT * FROM users WHERE id = ${id}`);\n}\nexport async function b(id) {\n  return db.query('SELECT * FROM users WHERE id = $1', [id]);\n}\n",
+            "svc/q.py": "def f(cur, x):\n    cur.execute(f\"select * from t where id={x}\")\n    cur.execute(\"select * from t where id=%s\", (x,))\n",
+            "src/danger.ts": "export function d(code, el, html, dir) {\n  eval(code);\n  el.innerHTML = html;\n  el.innerHTML = '<b>ok</b>';\n  exec(`ls ${dir}`);\n}\n",
+            "src/tls.ts": "export const agent = new https.Agent({ rejectUnauthorized: false });\n",
+            "src/client.tsx": "export const k = import.meta.env.VITE_SERVICE_ROLE_KEY;\nexport const App = () => null;\n",
+            "__tests__/x.test.ts": f"eval('1');\nconst password = \"{self.HIGH}x\";\n",
+        }
+
+    def setup_repo(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(d, ignore_errors=True))
+        for rel, text in self.files().items():
+            full = os.path.join(d, rel)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "w", encoding="utf-8") as f:
+                f.write(text)
+        for args in (["init", "-q"], ["add", "-A", ":!.env.local"], ["-c", "user.name=a", "-c", "user.email=a@b.c", "commit", "-q", "-m", "x"]):
+            self.assertEqual(subprocess.run(["git", "-C", d, *args], capture_output=True).returncode, 0)
+        ev = [{"file": "src/server.ts", "line": 2}]
+        path = os.path.join(d, "m.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"version": "1", "name": "T", "elements": [{"id": "sys", "type": "system", "name": "T", "description": "d", "status": "observed", "evidence": ev}], "relationships": []}, f)
+        r = run("find_security.py", path, "--root", d)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(path, encoding="utf-8") as f:
+            raw = f.read()
+        return d, path, json.loads(raw), raw, r.stdout
+
+    def of(self, m, kind):
+        return [f for f in m["findings"] if f["kind"] == kind]
+
+    def spots(self, f):
+        return {(e["file"], e["line"]) for e in f["examples"]}
+
+    def test_secrets_are_found_by_type_and_never_echoed(self):
+        d, path, m, raw, out = self.setup_repo()
+        f = self.of(m, "sec_secret")[0]
+        details = " ".join(e["detail"] for e in f["examples"])
+        for kind in ("AWS access key", "Stripe live key", "private key", "Supabase service-role key", "hardcoded password"):
+            self.assertIn(kind, details)
+        self.assertNotIn("anon", details.lower().replace("anonymous", ""))              # the anon key is public by design
+        self.assertEqual(sum(1 for e in f["examples"] if e["file"].startswith("__tests__")), 0)   # fake values in tests are ignored
+        self.assertNotIn("your-api-key-here", raw)
+        self.assertEqual(f["severity"], "high")
+        self.assertNotIn(".env.local", {e["file"] for e in f["examples"]})        # a local, never-committed env file is where secrets belong
+        self.assertNotIn("supabase/config.toml", {e["file"] for e in f["examples"]})   # env(NAME) references are not secrets
+        self.assertNotIn("netlify.toml", {e["file"] for e in f["examples"]})          # a path or file name is not a secret value
+        for secret in (self.AWS, self.STRIPE, self.HIGH, self.jwt("service_role")):
+            self.assertNotIn(secret, raw)
+            self.assertNotIn(secret, out)
+
+    def test_only_tracked_env_files_with_real_values_are_reported(self):
+        d, path, m, raw, out = self.setup_repo()
+        f = self.of(m, "sec_env_committed")[0]
+        self.assertEqual([e["file"] for e in f["examples"]], [".env"])   # .env.example is a template, .env.local was never committed
+        self.assertNotIn(self.STRIPE, raw)
+
+    def test_state_changing_routes_without_an_auth_check(self):
+        d, path, m, raw, out = self.setup_repo()
+        f = self.of(m, "sec_unauth_route")[0]
+        names = {e["detail"] for e in f["examples"]}
+        self.assertEqual(names, {"POST /open"})   # client-side api.post(...) calls are not routes          # /secure has middleware, /x checks req.user, GET is read-only, admin.ts has router.use(auth)
+        self.assertEqual(f["severity"], "medium")
+
+    def test_serverless_functions_with_no_auth_signal(self):
+        d, path, m, raw, out = self.setup_repo()
+        f = self.of(m, "sec_open_function")[0]
+        self.assertEqual({e["file"] for e in f["examples"]}, {"netlify/functions/open.ts"})   # src/routes/api/*.ts is an Express route file, not a function   # ok.ts checks authorization, the webhook checks a signature
+
+    def test_sql_built_from_strings(self):
+        d, path, m, raw, out = self.setup_repo()
+        f = self.of(m, "sec_sql_concat")[0]
+        self.assertEqual({(e["file"], e["line"]) for e in f["examples"]}, {("src/db.ts", 2), ("svc/q.py", 2)})   # parameterised queries are fine
+
+    def test_dangerous_calls_tls_jwt_cors_and_client_exposure(self):
+        d, path, m, raw, out = self.setup_repo()
+        dang = self.spots(self.of(m, "sec_dangerous_call")[0])
+        self.assertEqual(dang, {("src/danger.ts", 2), ("src/danger.ts", 3), ("src/danger.ts", 5)})   # eval, innerHTML = variable, exec(template); not the literal innerHTML or tests
+        self.assertEqual(self.spots(self.of(m, "sec_tls_off")[0]), {("src/tls.ts", 1)})
+        self.assertEqual(self.spots(self.of(m, "sec_jwt_unverified")[0]), {("src/server.ts", 17)})
+        self.assertEqual(self.spots(self.of(m, "sec_cors_open")[0]), {("supabase/functions/hook/index.ts", 3)})
+        self.assertEqual(self.of(m, "sec_cors_open")[0]["severity"], "low")
+        self.assertEqual(self.spots(self.of(m, "sec_client_exposure")[0]), {("src/client.tsx", 1)})
+
+    def test_rerun_replaces_findings_and_model_stays_valid(self):
+        d, path, m, raw, out = self.setup_repo()
+        n = len([f for f in m["findings"] if f["kind"].startswith("sec_")])
+        self.assertEqual(run("find_security.py", path, "--root", d).returncode, 0)
+        with open(path, encoding="utf-8") as f:
+            m2 = json.load(f)
+        self.assertEqual(len([f for f in m2["findings"] if f["kind"].startswith("sec_")]), n)
+        self.assertEqual(len({f["id"] for f in m2["findings"]}), len(m2["findings"]))
+        self.assertEqual(run("validate_model.py", path).returncode, 0)
+
+
 class ExportTests(unittest.TestCase):
     def test_mermaid(self):
         with tempfile.TemporaryDirectory() as d:
