@@ -485,14 +485,18 @@ class OverlapNoiseAndCopiesTests(unittest.TestCase):
     def fn(self, name, k):
         return f"export function {name}(a) {{\n  return a + {k};\n}}\n"
 
-    def test_plural_only_and_directional_name_pairs_are_not_reported(self):
+    def test_plural_and_inverse_pairs_are_kept_but_labelled(self):
         files = {"src/x.ts": self.fn("processLine", 1) + self.fn("processLines", 2) + self.fn("getColorFromPosition", 3) + self.fn("getPositionFromColor", 4)
-                 + self.fn("todayUtc", 5) + self.fn("utcToday", 6) + self.fn("trackEvent", 7) + self.fn("track_event", 8)}
+                 + self.fn("toClause", 9) + self.fn("toClauses", 10) + self.fn("todayUtc", 5) + self.fn("utcToday", 6) + self.fn("trackEvent", 7) + self.fn("track_event", 8)}
         m, names = self.build(files, {"c": "src/**"})
-        sims = [sorted(names[i] for i in f["elements"]) for f in m["findings"] if f["kind"] == "similar_name"]
-        self.assertIn(["todayUtc()", "utcToday()"], sims)
-        self.assertIn(["trackEvent()", "track_event()"], sims)      # same name in two spellings is worth a look
-        self.assertEqual(len(sims), 2)                               # plural and from/to pairs are noise
+        got = {tuple(sorted(names[i] for i in f["elements"])): f["variant"] for f in m["findings"] if f["kind"] == "similar_name"}
+        self.assertEqual(got, {("todayUtc()", "utcToday()"): "reordered",
+                               ("trackEvent()", "track_event()"): "spelling",
+                               ("processLine()", "processLines()"): "plural",
+                               ("toClause()", "toClauses()"): "plural",
+                               ("getColorFromPosition()", "getPositionFromColor()"): "inverse"})
+        order = [f["variant"] for f in m["findings"] if f["kind"] == "similar_name"]
+        self.assertEqual(set(order[:2]), {"reordered", "spelling"})   # likelier-real ones come first
 
     BIG = "import { a } from './a';\nexport function {n}(rows) {\n  const out = [];\n  for (const r of rows) {\n    if (r.ok && r.size > {k}) {\n      out.push({ id: r.id, size: r.size * {k} });\n    }\n  }\n  return out.sort((x, y) => x.size - y.size);\n}\n"
 

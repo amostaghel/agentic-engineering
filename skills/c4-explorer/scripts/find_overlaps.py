@@ -242,13 +242,17 @@ def main():
         if len({x["short"].lower() for x in ss}) < 2 or len(ss) > 6:
             continue
         seqs = {tuple(words(x["short"])) for x in ss}
-        if {"from", "to"} & set(key):
-            continue  # conversions in both directions (colorFromX / xFromColor) are not duplicates
         if len(seqs) > 1 and len({tuple(stem(w) for w in q) for q in seqs}) == 1:
-            continue  # differ only by a plural (processLine / processLines)
+            variant = "plural"       # differ only by a plural (processLine / processLines): easy to confuse
+        elif {"from", "to"} & set(key):
+            variant = "inverse"      # conversions in both directions (colorFromX / xFromColor): may share logic
+        elif len(seqs) == 1:
+            variant = "spelling"     # identical words, different spelling (trackEvent / track_event)
+        else:
+            variant = "reordered"    # same words, different order (todayUtc / utcToday)
         ids = sorted(x["id"] for x in ss)
-        findings.append({"kind": "similar_name", "score": 1.0, "elements": ids,
-                         "summary": "Same words in different form: " + ", ".join(sorted({name_of[i] for i in ids})) + ". Possibly two helpers for one job.",
+        findings.append({"kind": "similar_name", "variant": variant, "score": 1.0, "elements": ids,
+                         "summary": {"reordered": "Same words in a different order: ", "spelling": "Same name spelled two ways: ", "plural": "Singular and plural versions: ", "inverse": "Look like inverse conversions: "}[variant] + ", ".join(sorted({name_of[i] for i in ids})) + ".",
                          "evidence": [ev(x) for x in ss]})
 
     # ---- multiple mechanisms per concern ----
@@ -282,7 +286,8 @@ def main():
                              "mechanisms": ms, "evidence": [d["evidence"][0] for d in ms]})
 
     order = {"multiple_mechanisms": 0, "duplicate_file": 1, "duplicate": 2, "similar_name": 3}
-    findings.sort(key=lambda f: (order[f["kind"]], -f["score"], f["summary"]))
+    vrank = {"reordered": 0, "spelling": 0, "plural": 1, "inverse": 1}
+    findings.sort(key=lambda f: (order[f["kind"]], vrank.get(f.get("variant"), 0), -f["score"], f["summary"]))
     for i, f in enumerate(findings, 1):
         f["id"] = f"f{i}"
     model["findings"] = findings
