@@ -118,10 +118,12 @@ class ViewTests(unittest.TestCase):
     def test_findings_panel_has_filters(self):
         with open(os.path.join(ROOT, "skills", "c4-explorer", "assets", "viewer.html"), encoding="utf-8") as f:
             html = f.read()
-        for needle in ("F_GROUPS", "fMatch", 'id="fq"', "data-clear", "No findings match these filters"):
+        for needle in ("F_ABOUT", "fAbout", "F_GROUPS", "fMatch", 'id="fq"', "data-clear", "No findings match these filters"):
             self.assertIn(needle, html)
         for prefix in ("sec_", "perf_", "quality_", "db_", "dep_", "cycle_", "churn_"):
             self.assertIn(f"'{prefix}'", html)   # every layer has a filter group
+        for g in ("Security", "Performance", "Quality", "Database", "Dependencies", "Circular", "History", "Duplicates & mechanisms"):
+            self.assertIn(f"'{g}': '", html)   # every group explains itself
 
 
 class ScannerTests(unittest.TestCase):

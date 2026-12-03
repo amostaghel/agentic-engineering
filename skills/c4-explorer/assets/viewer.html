@@ -645,6 +645,17 @@ function evLink(ev) {
 }
 const KIND_LABEL = { db_rls_missing: 'Database: row-level security off', db_policy_open: 'Database: open policies', db_rls_no_policies: 'Database: RLS on, no policies', db_definer_no_search_path: 'Database: SECURITY DEFINER without search_path', db_table_not_in_migrations: 'Database: tables created outside migrations', db_missing_object: 'Database: used in code, not in migrations', db_unused_table: 'Database: tables no code references', dep_unused: 'Dependencies: declared, never used', dep_missing: 'Dependencies: used, not declared', dep_overlap: 'Dependencies: two libraries for one job', dep_version_drift: 'Dependencies: version drift', cycle_files: 'Circular imports between files', cycle_components: 'Circular calls between components', churn_hotspot: 'History: most-changed files', churn_fix_heavy: 'History: patched again and again', churn_compound: 'History: busy files that also have problems', sec_secret: 'Security: hardcoded credentials', sec_env_committed: 'Security: env files committed to git', sec_unauth_route: 'Security: routes with no visible auth check', sec_open_function: 'Security: serverless functions with no visible auth', sec_sql_concat: 'Security: SQL built from strings', sec_dangerous_call: 'Security: dangerous calls', sec_tls_off: 'Security: TLS verification off', sec_jwt_unverified: 'Security: unverified JWTs', sec_cors_open: 'Security: open CORS', sec_client_exposure: 'Security: secrets exposed to the browser', perf_n_plus_one: 'Performance: calls inside loops', perf_unbounded_query: 'Performance: queries that read a whole table', perf_missing_fk_index: 'Performance: foreign keys without an index', perf_blocking_call: 'Performance: blocking calls', perf_heavy_import: 'Performance: heavy imports', perf_effect_no_deps: 'Performance: effects that run on every render', quality_long_function: 'Quality: long functions', quality_huge_file: 'Quality: huge files', quality_untested: 'Quality: components with no tests', quality_low_score: 'Quality: lowest-scoring components', multiple_mechanisms: 'Competing mechanisms', duplicate_file: 'Copied files and folders', duplicate: 'Near-duplicate code', similar_name: 'Similar names' };
 const F_GROUPS = [['Security', 'sec_'], ['Performance', 'perf_'], ['Quality', 'quality_'], ['Database', 'db_'], ['Dependencies', 'dep_'], ['Circular', 'cycle_'], ['History', 'churn_'], ['Duplicates & mechanisms', '']];
+const F_ABOUT = {
+  'Security': 'Pattern scan for common, checkable problems: hardcoded credentials, committed env files, routes and functions with no visible auth check, SQL built from strings, dangerous calls, TLS off, unverified JWTs, open CORS. Not a penetration test. Secret values are never stored, only where they are.',
+  'Performance': 'Places likely to be slow as data grows: calls inside loops, queries that read a whole table, foreign keys with no index, blocking calls in handlers, heavy library imports, effects that run on every render. Pattern leads, not measurements.',
+  'Quality': 'Where to look first: long functions, huge files, components no test mentions, and a graded score (A to F) per component. The reasons behind each grade are shown in the component panel.',
+  'Database': 'What the SQL migrations say about the database: tables without row-level security, open policies, SECURITY DEFINER functions, tables created outside migrations, tables the code uses but migrations never create, and tables no code uses.',
+  'Dependencies': 'Packages declared but never imported, imported but not declared, two libraries doing the same job, and the same package pinned to different versions in different manifests.',
+  'Circular': 'Files that import each other in a loop, and components whose code calls into each other in a loop. Loops make code hard to change or test in isolation; some are deliberate.',
+  'History': 'From git: the most-changed files, files patched again and again (many fix commits), and busy files that also have other problems. Frequent change is where bugs tend to gather.',
+  'Duplicates & mechanisms': 'A duplicate may be deliberate; two mechanisms may be a migration in progress. Each lead says what was matched.'
+};
+const F_SEV = { high: 'high: fix or confirm soon (exposed secrets, switched-off checks).', medium: 'medium: worth a look when you touch that code.', low: 'low: minor or often intentional.' };
 const fState = { groups: new Set(), sev: new Set(), q: '' };
 function fGroup(f) { const g = F_GROUPS.find(x => x[1] && f.kind.startsWith(x[1])); return g ? g[0] : 'Duplicates & mechanisms'; }
 function fText(f) { return [f.kind, KIND_LABEL[f.kind], f.summary, f.note, f.concern, ...(f.evidence || []).map(e => e.file), ...(f.examples || []).map(e => e.file + ' ' + e.detail)].join(' ').toLowerCase(); }
@@ -652,6 +663,13 @@ function fMatch(f) {
   if (fState.groups.size && !fState.groups.has(fGroup(f))) return false;
   if (fState.sev.size && !fState.sev.has(f.severity || 'none')) return false;
   return !fState.q || fText(f).includes(fState.q);
+}
+function fAbout() {
+  const gs = [...fState.groups];
+  let h = gs.length ? gs.map(g => `<p style="margin:4px 0"><b>${esc(g)}.</b> ${esc(F_ABOUT[g])}</p>`).join('')
+    : '<p style="margin:4px 0">Every lead from every analysis layer. Pick a section above to see what it covers. They are leads to check, not verdicts.</p>';
+  if (fState.sev.size) h += [...fState.sev].map(v => `<p style="margin:4px 0">${esc(F_SEV[v])}</p>`).join('');
+  return h;
 }
 function renderFindings() {
   const p = document.getElementById('panel'), F = M.findings || [];
@@ -662,7 +680,7 @@ function renderFindings() {
     + `<input id="fq" type="search" placeholder="Search findings, files, notes" value="${esc(fState.q)}" style="width:100%;box-sizing:border-box;margin:6px 0">`
     + `<div class="chips">${F_GROUPS.filter(g => cnt(g[0])).map(g => chip(fState.groups.has(g[0]), `${esc(g[0])} (${cnt(g[0])})`, `data-g="${esc(g[0])}"`)).join('')}</div>`
     + (sevs.length ? `<div class="chips">${sevs.map(v => chip(fState.sev.has(v), v, `data-s="${v}"`)).join('')}${chip(false, 'clear filters', 'data-clear="1"')}</div>` : `<div class="chips">${chip(false, 'clear filters', 'data-clear="1"')}</div>`)
-    + `<p style="color:var(--muted)">A duplicate may be deliberate; two mechanisms may be a migration in progress. Each lead says what was matched.</p><div id="flist"></div>`;
+    + `<div class="fabout" style="color:var(--muted);font-size:12px;margin:6px 0">${fAbout()}</div><div id="flist"></div>`;
   p.innerHTML = h;
   const draw = () => {
     let h = '';
