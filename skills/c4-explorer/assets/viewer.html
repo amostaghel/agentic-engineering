@@ -60,6 +60,7 @@ footer i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-ri
     <div id="searchwrap"><input id="search" placeholder="Search elements  ( / )" autocomplete="off"><div id="results"></div></div>
     <label><input type="checkbox" id="fExt"> hide external</label>
     <label><input type="checkbox" id="fAssume"> highlight assumptions</label>
+    <button id="bFindings" title="Duplicates and competing mechanisms found in the code" style="display:none">Findings</button>
     <button id="bUp" title="Up one level (Esc)">▲ Up</button>
     <button id="bFit" title="Fit to screen (F)">Fit</button>
     <button id="bSvg">SVG</button>
@@ -111,7 +112,8 @@ function parseHash() {
   const sel = m[1] && els.has(m[1]) ? m[1] : null;
   return { focus, sel };
 }
-function go(focus, sel) { location.hash = '#/' + (focus || (sel ? '~' : '')) + (sel ? '/' + sel : ''); }
+let panelMode = null; // 'findings' while the findings list is open
+function go(focus, sel) { panelMode = null; location.hash = '#/' + (focus || (sel ? '~' : '')) + (sel ? '/' + sel : ''); }
 function goToElement(id) { const e = els.get(id); go(e.parent || null, id); }
 
 // ---------- view computation ----------
@@ -640,7 +642,27 @@ function evLink(ev) {
   if (M.root) return `<a href="vscode://file/${encodeURI(M.root.replace(/\/$/, '') + '/' + ev.file)}${ev.line ? ':' + ev.line : ''}" title="Open in VS Code"><code>${esc(label)}</code></a>${ev.note ? ' — ' + esc(ev.note) : ''}`;
   return `<code>${esc(label)}</code>${ev.note ? ' — ' + esc(ev.note) : ''}`;
 }
+const KIND_LABEL = { multiple_mechanisms: 'Competing mechanisms', duplicate: 'Near-duplicate code', similar_name: 'Similar names' };
+function renderFindings() {
+  const p = document.getElementById('panel'), F = M.findings || [];
+  let h = `<h2>Findings (${F.length})</h2><div class="kind">Leads to check, not verdicts</div><p style="color:var(--muted)">A duplicate may be deliberate; two mechanisms may be a migration in progress. Each lead says what was matched.</p>`;
+  Object.keys(KIND_LABEL).forEach(k => {
+    const list = F.filter(f => f.kind === k);
+    if (!list.length) return;
+    h += `<h3>${KIND_LABEL[k]} (${list.length})</h3><ul>`;
+    list.forEach(f => {
+      h += `<li><b>${esc(f.concern ? f.concern + ': ' : '')}</b>${esc(f.summary)}`;
+      if (f.mechanisms) h += '<ul>' + f.mechanisms.map(m => `<li>${esc(m.mechanism)} <span style="color:var(--muted)">(${m.files} file${m.files === 1 ? '' : 's'})</span><br>${(m.evidence || []).map(evLink).join('<br>')}</li>`).join('') + '</ul>';
+      else h += '<br>' + (f.elements || []).filter(i => els.has(i)).map(i => `<a data-o="${esc(i)}">${esc(els.get(i).name)}</a>`).join(' · ') + (f.score && f.score < 1 ? ` <span style="color:var(--muted)">(${Math.round(f.score * 100)}% similar)</span>` : '');
+      h += '</li>';
+    });
+    h += '</ul>';
+  });
+  p.innerHTML = h;
+  p.querySelectorAll('a[data-o]').forEach(a => a.onclick = () => goToElement(a.dataset.o));
+}
 function renderPanel() {
+  if (panelMode === 'findings') return renderFindings();
   const p = document.getElementById('panel');
   const id = cur.sel || cur.focus;
   if (!id) {
@@ -663,6 +685,8 @@ function renderPanel() {
   if (tg.includes('unreferenced')) h += '<span class="badge b-inf" title="The name appears nowhere else in the source. Check before deleting: entry points and public APIs look the same.">never referenced</span>';
   if (tg.includes('tests_only')) h += '<span class="badge b-inf" title="Only test files mention this name.">only used in tests</span>';
   if (e.description) h += `<p>${esc(e.description)}</p>`;
+  const inF = (M.findings || []).filter(f => (f.elements || []).includes(id));
+  if (inF.length) h += `<h3>Findings (${inF.length})</h3><ul>` + inF.map(f => `<li>${esc(f.summary)}</li>`).join('') + '</ul>';
   if (nk && id !== cur.focus) h += `<button class="btn" id="drill">Open ${esc(e.name)} ▸ (${nk})</button>`;
   h += '<h3>Evidence</h3>';
   h += e.evidence && e.evidence.length ? `<ul>${e.evidence.map(v => `<li>${evLink(v)}</li>`).join('')}</ul>` : '<p style="color:var(--muted)">None — marked as an assumption. Confirm before relying on it.</p>';
@@ -689,6 +713,9 @@ function renderLegend() {
 }
 
 // ---------- interactions ----------
+const bF = document.getElementById('bFindings');
+if ((M.findings || []).length) { bF.style.display = ''; bF.textContent = `Findings (${M.findings.length})`; }
+bF.onclick = () => { panelMode = panelMode === 'findings' ? null : 'findings'; renderPanel(); };
 document.getElementById('bUp').onclick = up;
 function up() { if (!cur.focus) return; const p = els.get(cur.focus).parent || null; go(p, cur.focus); }
 document.getElementById('bFit').onclick = fit;

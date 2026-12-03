@@ -482,6 +482,20 @@ class ExportTests(unittest.TestCase):
             self.assertEqual(html.count("</script>"), 2)  # ELK slot + app script
             self.assertNotIn("EPL-2.0", html)
 
+    def test_viewer_has_findings_panel_and_model_findings_survive_build(self):
+        with tempfile.TemporaryDirectory() as d:
+            m = load()
+            m["findings"] = [{"id": "f1", "kind": "duplicate", "score": 0.9, "elements": ["loan_create", "loan_renew"], "summary": "x", "evidence": [{"file": "a.ts", "line": 1}]}]
+            src, out = os.path.join(d, "m.json"), os.path.join(d, "i.html")
+            with open(src, "w", encoding="utf-8") as f:
+                json.dump(m, f)
+            r = run("build_viewer.py", src, "-o", out, "--root", d, "--no-elk")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(out, encoding="utf-8") as f:
+                html = f.read()
+            for needle in ('id="bFindings"', "function renderFindings", '"findings"'):
+                self.assertIn(needle, html)
+
     def test_viewer_inlines_elk_with_license_notice(self):
         with tempfile.TemporaryDirectory() as d:
             out = os.path.join(d, "i.html")
