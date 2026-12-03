@@ -50,8 +50,10 @@ There is **no cap**. The goal is a complete picture of the codebase, so you deci
    `python3 -I scripts/generate_code_level.py docs/architecture/c4/c4-model.json --root "$PWD" --scan <source folders>`
    It creates one `code` element for every function, method, class, type, route and exported constant, grouped by file, with the exact `file:line` and the doc-comment as description. Re-running replaces earlier generated elements and keeps hand-written ones.
 3. **Read the coverage report** it prints (files owned vs total, biggest unassigned folders). Adjust `files` and add components until about 95% or more of the real source files are owned. What remains unassigned should be only things that are not source you wrote (generated code, vendored files, config).
-4. **Extras by hand (optional):** add code-level relationships for important flows you actually traced, citing the call line. A call finder will generate these in bulk later. If you add a cross-component one, drop the equivalent component-level relationship so arrows are not duplicated.
-5. Re-run the validator.
+4. **Find the calls:** `python3 -I scripts/find_calls.py docs/architecture/c4/c4-model.json --root "$PWD"`
+   It reads every function body, follows imports (relative, `@/` aliases, barrel re-exports, Python modules), and writes one relationship per caller/callee pair with the call-site line, marked `generated`, with a `confidence` (`high` = same file or import-resolved; `medium` = unique name, drawn dashed). Ambiguous names and external packages are skipped, never guessed. It also tags code nothing references (`unreferenced`, `tests_only`) and prints the most-called functions. Re-running replaces earlier generated relationships.
+5. **Extras by hand (optional):** add relationships for flows the finder cannot see (events, DB-mediated, dynamic dispatch), citing the line. A hand-written relationship for the same pair wins over a generated one.
+6. Re-run the validator.
 
 The viewer handles very large components itself (compact boxes grouped into a frame per file), so do not split components just to keep them small. Split them only when they mix unrelated responsibilities.
 

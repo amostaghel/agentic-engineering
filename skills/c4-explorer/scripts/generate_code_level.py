@@ -104,6 +104,9 @@ def main():
     dropped_rels = [r for r in model["relationships"] if r["from"] in removed or r["to"] in removed]
     rels = [r for r in model["relationships"] if r["from"] not in removed and r["to"] not in removed]
 
+    # a hand-written code element at the same file:line is kept as is, no generated twin
+    hand = {(e["evidence"][0].get("file"), e["evidence"][0].get("line")) for e in keep
+            if e.get("type") == "code" and e.get("evidence")}
     new, owner, problems = [], {}, []
     used_ids = {e["id"] for e in keep}
     for c in comps:
@@ -122,6 +125,8 @@ def main():
                 if s["kind"] not in kinds:
                     continue
                 if s["kind"] == "const" and not s["exported"]:
+                    continue
+                if (rel, s["line"]) in hand:
                     continue
                 base = f"{c['id']}__{slug(s['name'])}_{s['line']}"
                 eid, n = base, 2

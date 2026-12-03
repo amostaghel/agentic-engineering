@@ -14,6 +14,7 @@ Python stdlib only.
 """
 import argparse
 import ast
+import bisect
 import json
 import os
 import re
@@ -94,16 +95,16 @@ def scan_py(path, text):
             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 name = prefix + n.name
                 doc = first_line(ast.get_docstring(n))
-                out.append((n.lineno, "method" if prefix else "function", name, not n.name.startswith("_"), "", doc))
+                out.append((n.lineno, "method" if prefix else "function", name, not n.name.startswith("_"), "", doc, n.end_lineno))
                 for d in n.decorator_list:
                     r = route_of(d)
                     if r:
-                        out.append((d.lineno, "route", f"{r[0]} {r[1]}", True, f"-> {n.name}", doc))
+                        out.append((d.lineno, "route", f"{r[0]} {r[1]}", True, f"-> {n.name}", doc, n.end_lineno))
             elif isinstance(n, ast.ClassDef):
-                out.append((n.lineno, "class", prefix + n.name, not n.name.startswith("_"), "", first_line(ast.get_docstring(n))))
+                out.append((n.lineno, "class", prefix + n.name, not n.name.startswith("_"), "", first_line(ast.get_docstring(n)), n.end_lineno))
                 visit(n.body, prefix + n.name + ".")
             elif isinstance(n, ast.Assign) and not prefix and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name) and n.targets[0].id.isupper():
-                out.append((n.lineno, "const", n.targets[0].id, not n.targets[0].id.startswith("_"), "", ""))
+                out.append((n.lineno, "const", n.targets[0].id, not n.targets[0].id.startswith("_"), "", "", n.end_lineno))
     visit(tree.body)
     return out
 
@@ -128,6 +129,144 @@ def scan_regex(patterns, text, js=False):
     return out
 
 
+def strip_noise(text, lang):
+    """Blank out comments and string contents (length and newlines preserved) so brace matching and
+    call extraction only see code. `${...}` inside JS template literals stays code."""
+    out = list(text)
+    n = len(text)
+    i = 0
+    hash_c = lang in ("py", "rb")
+
+    def blank(a, b):
+        for k in range(a, min(b, n)):
+            if out[k] != "\n":
+                out[k] = " "
+
+    while i < n:
+        c = text[i]
+        two = text[i:i + 2]
+        if hash_c and c == "#":
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            blank(i, j)
+            i = j
+            continue
+        if not hash_c and two == "//":
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            blank(i, j)
+            i = j
+            continue
+        if not hash_c and two == "/*":
+            j = text.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            blank(i, j)
+            i = j
+            continue
+        if lang == "py" and text[i:i + 3] in ('"""', "'''"):
+            q = text[i:i + 3]
+            j = text.find(q, i + 3)
+            j = n if j < 0 else j + 3
+            blank(i, j)
+            i = j
+            continue
+        if c in "\"'":
+            if lang == "rs" and c == "'":
+                m = re.match(r"'(?:\\.|[^\\'])'", text[i:i + 6])
+                if not m:
+                    i += 1
+                    continue
+                blank(i, i + m.end())
+                i += m.end()
+                continue
+            j = i + 1
+            while j < n and text[j] != c and text[j] != "\n":
+                j += 2 if text[j] == "\\" else 1
+            j = min(j + 1, n)
+            blank(i, j)
+            i = j
+            continue
+        if c == "`" and lang in ("js", "go"):
+            j, seg = i + 1, i
+            while j < n and text[j] != "`":
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                if lang == "js" and text[j:j + 2] == "${":
+                    k, d = j + 2, 1
+                    while k < n and d:
+                        d += (text[k] == "{") - (text[k] == "}")
+                        k += 1
+                    blank(seg, j + 2)
+                    out[j + 2:k - 1] = list(strip_noise(text[j + 2:k - 1], lang))
+                    blank(k - 1, k)
+                    seg, j = k, k
+                    continue
+                j += 1
+            blank(seg, j + 1)
+            i = j + 1
+            continue
+        i += 1
+    return "".join(out)
+
+
+def compute_ends(lang, text, syms):
+    """Last line (1-based) of each symbol in `syms` (sorted tuples whose [0] is the start line, [1] the kind)."""
+    s = strip_noise(text, lang)
+    slines = s.split("\n")
+    if lang == "rb":
+        ends = []
+        for sym in syms:
+            L = sym[0]
+            indent = len(slines[L - 1]) - len(slines[L - 1].lstrip())
+            end = L
+            for k in range(L, len(slines)):
+                ln = slines[k]
+                if re.match(r"\s*end\b", ln) and len(ln) - len(ln.lstrip()) == indent:
+                    end = k + 1
+                    break
+            ends.append(end)
+        return ends
+    offs = [0]
+    for ln in slines:
+        offs.append(offs[-1] + len(ln) + 1)
+    n = len(s)
+
+    def line_of(pos):
+        return bisect.bisect_right(offs, pos)
+
+    ends = []
+    for sym in syms:
+        L, kind = sym[0], sym[1]
+        i, depth, arrow, end = offs[L - 1], 0, False, L
+        limit = min(n, i + 400000)
+        while i < limit:
+            c = s[i]
+            if c in "([{":
+                depth += 1
+            elif c in ")]}":
+                depth -= 1
+                if depth < 0 or (depth == 0 and (c == "}" or (c == ")" and kind == "route"))):
+                    end = line_of(i)
+                    break
+            elif c == ";" and depth == 0:
+                end = line_of(i)
+                break
+            elif c == "=" and s[i + 1:i + 2] == ">":
+                arrow = True
+            elif c == "\n" and depth == 0 and (arrow or kind == "type") and lang == "js":
+                prev = s[offs[L - 1]:i].rstrip()
+                nxt = s[i + 1:i + 200].lstrip()[:1]
+                if prev and prev[-1] not in "=>(,+-*/&|?:<{[." and nxt not in ("|", "&", "?", ":", ".", "+"):
+                    end = line_of(i)
+                    break
+            i += 1
+        else:
+            end = L
+        ends.append(max(end, L))
+    return ends
+
+
 def scan_file(path, root):
     ext = os.path.splitext(path)[1].lower()
     lang = EXTS.get(ext)
@@ -145,7 +284,10 @@ def scan_file(path, root):
     else:
         syms = scan_regex({"go": GO, "java": JAVA, "rb": RB, "rs": RS, "cs": CS}[lang], text)
     rel = os.path.relpath(path, root).replace(os.sep, "/")
-    return [{"file": rel, "line": s[0], "kind": s[1], "name": s[2], "exported": s[3], "note": s[4], "doc": s[5] if len(s) > 5 else ""} for s in sorted(syms, key=lambda t: (t[0], t[1], t[2]))]
+    syms = sorted(syms, key=lambda t: (t[0], t[1], t[2]))
+    if lang != "py":
+        syms = [t[:6] + (e,) for t, e in zip(syms, compute_ends(lang, text, syms))]
+    return [{"file": rel, "line": s[0], "end": s[6], "kind": s[1], "name": s[2], "exported": s[3], "note": s[4], "doc": s[5]} for s in syms]
 
 
 def walk(paths, root, include_tests):
@@ -154,7 +296,7 @@ def walk(paths, root, include_tests):
             yield p
             continue
         for d, dirs, files in os.walk(p):
-            dirs[:] = sorted(x for x in dirs if x not in SKIP_DIRS and not x.startswith(".git"))
+            dirs[:] = sorted(x for x in dirs if x not in SKIP_DIRS and not x.startswith("."))
             for fn in sorted(files):
                 full = os.path.join(d, fn)
                 rel = os.path.relpath(full, root).replace(os.sep, "/")

@@ -493,6 +493,16 @@ async function render() {
   view.drillable = new Set(view.nodes);
   const insideCount = view.nodes.filter(n => view.inside.has(n)).length;
   view.compact = !!cur.focus && insideCount > COMPACT_MIN;
+  view.hiddenEdges = 0;
+  if (view.compact && view.edges.length > 40) {
+    // thousands of call arrows are unreadable: show the selected box's own, otherwise only the ones crossing the component edge
+    const all = view.edges.length, sel = cur.sel;
+    view.edges = sel ? view.edges.filter(e => e.a === sel || e.b === sel) : view.edges.filter(e => !view.inside.has(e.a) || !view.inside.has(e.b));
+    view.hiddenEdges = all - view.edges.length;
+    const used = new Set(); view.edges.forEach(e => { used.add(e.a); used.add(e.b); });
+    view.nodes = view.nodes.filter(n => view.inside.has(n) || used.has(n));
+  }
+  view.hideLabels = view.compact && view.edges.length > 12;
   W = view.compact ? 210 : 230; H = view.compact ? 30 : 118;
   let L = null;
   try { L = view.compact ? await layoutCompact(view) : await layoutElk(view); } catch (err) { console.warn('ELK layout failed, using simple layout', err); }
@@ -540,6 +550,11 @@ async function render() {
     }
     const unc = e.rels.some(isUncertain);
     const path = el('path', { d, fill: 'none', stroke: t.edge, 'stroke-width': 1.6, 'marker-end': 'url(#arrow)', 'stroke-dasharray': unc ? '6 4' : '' }, gEdges);
+    if (view.hideLabels) {
+      el('title', {}, path, e.rels.map(r => `${els.get(r.from).name} → ${els.get(r.to).name}: ${r.description}`).join('\n'));
+      edgeEls.push({ e, path, lg: null });
+      return;
+    }
     const bw = li.w, bh = li.h;
     const lg = el('g', { transform: `translate(${lx},${ly})`, style: 'cursor:help' }, gLabels);
     el('rect', { x: -bw / 2, y: -bh / 2, width: bw, height: bh, rx: 4, fill: t.label, opacity: .92 }, lg);
@@ -561,7 +576,7 @@ async function render() {
     el('text', { x: 300, y: 100, 'text-anchor': 'middle', fill: t.text, 'font-size': 16, 'font-family': 'system-ui,sans-serif' }, gAll, `No deeper detail recorded for ${f}.`);
   }
   contentBox = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
-  drawn = { view, nodeEls, edgeEls, groups: L.groups || null, insideCount };
+  drawn = { view, nodeEls, edgeEls, groups: L.groups || null, insideCount, hiddenEdges: view.hiddenEdges };
   applyHighlight();
   drawn.pos = pos;
   applyView();
@@ -588,7 +603,7 @@ function applyHighlight() {
     let o = 1;
     if (sel && nodeEls.has(sel) && e.a !== sel && e.b !== sel) o = 0.15;
     if (assume && !e.rels.some(isUncertain)) o = Math.min(o, 0.15);
-    path.setAttribute('opacity', o); lg.setAttribute('opacity', o);
+    path.setAttribute('opacity', o); if (lg) lg.setAttribute('opacity', o);
   });
 }
 
@@ -612,7 +627,7 @@ function renderChrome() {
   lv.appendChild(document.createTextNode(cur.focus ? els.get(cur.focus).name : M.name));
   if (drawn && drawn.view.compact) {
     const d = document.createElement('div'); d.style.marginTop = '2px';
-    d.textContent = `${drawn.insideCount} code elements${drawn.groups ? ' in ' + drawn.groups.length + ' files' : ''}: scroll to zoom, / to search`;
+    d.textContent = `${drawn.insideCount} code elements${drawn.groups ? ' in ' + drawn.groups.length + ' files' : ''}: scroll to zoom, / to search${drawn.hiddenEdges ? ' · ' + drawn.hiddenEdges + ' call arrows hidden: select a box to see its calls' : ''}`;
     lv.appendChild(d);
   }
   document.getElementById('bUp').disabled = !cur.focus;
@@ -644,10 +659,23 @@ function renderPanel() {
   let h = `<h2>${esc(e.name)}</h2><div class="kind">${TYPE_LABEL[e.type]}${e.technology ? ' · ' + esc(e.technology) : ''}</div>`;
   h += `<span class="badge ${isUncertain(e) ? 'b-inf' : 'b-obs'}">${isUncertain(e) ? (e.assumption ? 'assumption' : 'inferred') : 'observed'}</span>`;
   if (e.external) h += '<span class="badge b-ext">external</span>';
+  const tg = e.tags || [];
+  if (tg.includes('unreferenced')) h += '<span class="badge b-inf" title="The name appears nowhere else in the source. Check before deleting: entry points and public APIs look the same.">never referenced</span>';
+  if (tg.includes('tests_only')) h += '<span class="badge b-inf" title="Only test files mention this name.">only used in tests</span>';
   if (e.description) h += `<p>${esc(e.description)}</p>`;
   if (nk && id !== cur.focus) h += `<button class="btn" id="drill">Open ${esc(e.name)} ▸ (${nk})</button>`;
   h += '<h3>Evidence</h3>';
   h += e.evidence && e.evidence.length ? `<ul>${e.evidence.map(v => `<li>${evLink(v)}</li>`).join('')}</ul>` : '<p style="color:var(--muted)">None — marked as an assumption. Confirm before relying on it.</p>';
+  const li2 = x => `<li><a data-o="${esc(x.other)}">${esc(els.get(x.other).name)}</a>${x.r.confidence === 'medium' ? ' <span style="color:var(--muted)">(likely)</span>' : ''}<br><span style="color:var(--muted)">${esc(els.get(x.other).evidence && els.get(x.other).evidence[0] ? els.get(x.other).evidence[0].file : '')}</span></li>`;
+  if (e.type === 'code' && rels.some(x => x.r.generated)) {
+    const out = rels.filter(x => x.dir === 'out'), inn = rels.filter(x => x.dir === 'in');
+    h += `<h3>Calls (${out.length})</h3>` + (out.length ? '<ul>' + out.slice(0, 150).map(li2).join('') + '</ul>' : '<p style="color:var(--muted)">None found.</p>');
+    h += `<h3>Called by (${inn.length})</h3>` + (inn.length ? '<ul>' + inn.slice(0, 150).map(li2).join('') + '</ul>' : '<p style="color:var(--muted)">No callers found.</p>');
+    p.innerHTML = h;
+    const d0 = document.getElementById('drill'); if (d0) d0.onclick = () => go(id, null);
+    p.querySelectorAll('a[data-o]').forEach(a => a.onclick = () => goToElement(a.dataset.o));
+    return;
+  }
   h += `<h3>Relationships (${rels.length})</h3>`;
   h += rels.length ? '<ul>' + rels.slice(0, 40).map((x, i) => `<li>${x.dir === 'out' ? '→' : '←'} <a data-o="${esc(x.other)}">${esc(els.get(x.other).name)}</a><br><span style="color:var(--muted)">${esc(x.r.description)}${x.r.technology ? ' [' + esc(x.r.technology) + ']' : ''}</span></li>`).join('') + '</ul>' : '<p style="color:var(--muted)">No relationships crossing this element’s boundary.</p>';
   p.innerHTML = h;

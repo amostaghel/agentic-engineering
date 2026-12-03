@@ -59,3 +59,5 @@ Optional. Use `code` elements for a handful of functions/classes/files worth nam
 The generator also writes a top-level `coverage` object (`files_total`, `files_assigned`, `percent`, `code_elements`, `unassigned_by_folder`).
 
 A complete example: `examples/bookshelf.json`.
+
+Generated call relationships (from `find_calls.py`) carry `generated: true`, `confidence` (`high`|`medium`) and `count` (call sites). Code elements may carry the tags `unreferenced` or `tests_only`; they are candidates to check, not proof (entry points and public APIs look the same).

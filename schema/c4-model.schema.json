@@ -184,6 +184,20 @@
                 }
               }
             }
+          },
+          "generated": {
+            "type": "boolean",
+            "description": "Written by find_calls.py; replaced on re-run."
+          },
+          "confidence": {
+            "enum": [
+              "high",
+              "medium"
+            ]
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1
           }
         }
       }

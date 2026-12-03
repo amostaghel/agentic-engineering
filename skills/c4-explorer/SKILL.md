@@ -45,7 +45,7 @@ Read `references/notation-rules.md` and `references/evidence-rules.md` before wr
 
 1. **Gather** facts (mode file explains how). Keep a scratch list: element, evidence, observed/inferred.
 2. **Show your findings first**, in chat: the proposed systems, containers and the main flows, plus what you are unsure about. Ask **at most 5 questions** per batch. **Do not write files until the user approves** or says to proceed.
-3. **Write** `docs/architecture/c4/c4-model.json` (components carry a `files` list; then run `scripts/generate_code_level.py` to fill the code level and report coverage; see `references/mode-document-code.md` step 6) (schema: `references/model-schema.md`; worked example: `references/examples/bookshelf.json`).
+3. **Write** `docs/architecture/c4/c4-model.json` (components carry a `files` list; then run `scripts/generate_code_level.py` and `scripts/find_calls.py` to fill the code level and report coverage; see `references/mode-document-code.md` step 6) (schema: `references/model-schema.md`; worked example: `references/examples/bookshelf.json`).
 4. **Validate and fix:** `python3 -I scripts/validate_model.py docs/architecture/c4/c4-model.json`. Fix every ERROR and re-run until clean (stop after 4 rounds and tell the user what is still failing). Treat WARNs as a to-do list.
 5. **Generate:**
    - `python3 -I scripts/build_viewer.py docs/architecture/c4/c4-model.json -o docs/architecture/c4/index.html --root "$PWD"`

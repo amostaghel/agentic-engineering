@@ -241,7 +241,7 @@ class GeneratorTests(unittest.TestCase):
             self.assertEqual(run("generate_code_level.py", path, "--root", d, "--scan", "src").returncode, 0)
             with open(path, encoding="utf-8") as f:
                 m = json.load(f)
-            m["elements"].append({"id": "hand", "type": "code", "parent": "loan_svc", "name": "manual()", "description": "kept", "status": "observed", "evidence": [{"file": "src/svc/loans.ts", "line": 2}]})
+            m["elements"].append({"id": "hand", "type": "code", "parent": "loan_svc", "name": "manual()", "description": "kept", "status": "observed", "evidence": [{"file": "src/svc/loans.ts", "line": 99}]})
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(m, f)
             first = sorted(e["id"] for e in m["elements"] if "generated" in (e.get("tags") or []))
@@ -257,6 +257,95 @@ class GeneratorTests(unittest.TestCase):
             r = run("generate_code_level.py", path, "--root", d, "--scan", "nowhere")
             self.assertEqual(r.returncode, 1)
             self.assertIn("no source files", r.stderr)
+
+
+class CallFinderTests(unittest.TestCase):
+    FILES = {
+        "src/auth/guard.ts": "export function requireUser(req) {\n  return check(req);\n}\nfunction check(r) {\n  return !!r;\n}\nexport function oldGuard() {\n  return 1;\n}\n",
+        "src/auth/index.ts": "export { requireUser } from './guard';\n",
+        "src/routes/orders.ts": "import { requireUser } from '@/auth';\nimport { price } from '../lib/price';\n"
+                                "router.get('/orders', (req, res) => {\n  requireUser(req);\n  res.json(`${price(1)}`);\n  // oldGuard()\n});\n",
+        "src/lib/price.ts": "export const price = (n) =>\n  n * 2;\nexport function orphan() {\n  return 0;\n}\n",
+        "src/ui/Card.tsx": "import Badge from './Badge';\nexport function Card() {\n  return <Badge />;\n}\n",
+        "src/ui/Badge.tsx": "export default function Badge() {\n  return null;\n}\n",
+        "svc/main.py": "from .util import slugify\nimport util as u\n\nclass Svc:\n    def a(self):\n        return self.b()\n    def b(self):\n        return slugify('x') + u.helper()\n",
+        "svc/util.py": "def slugify(s):\n    return s\ndef helper():\n    return 1\n",
+    }
+
+    def setup_repo(self, d):
+        for rel, text in self.FILES.items():
+            full = os.path.join(d, rel)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "w", encoding="utf-8") as f:
+                f.write(text)
+        model = {"version": "1", "name": "T", "elements": [
+            {"id": "sys", "type": "system", "name": "T", "description": "d", "status": "observed", "evidence": [{"file": "src/lib/price.ts", "line": 1}]},
+            {"id": "web", "type": "container", "parent": "sys", "name": "Web", "technology": "x", "description": "d", "status": "observed", "evidence": [{"file": "src/lib/price.ts", "line": 1}]},
+            {"id": "c_auth", "type": "component", "parent": "web", "name": "Auth", "technology": "ts", "description": "d", "status": "observed", "evidence": [{"file": "src/auth/guard.ts", "line": 1}], "files": ["src/auth/**"]},
+            {"id": "c_app", "type": "component", "parent": "web", "name": "App", "technology": "ts", "description": "d", "status": "observed", "evidence": [{"file": "src/routes/orders.ts", "line": 3}], "files": ["src/routes/**", "src/lib/**", "src/ui/**"]},
+            {"id": "c_py", "type": "component", "parent": "web", "name": "Py", "technology": "py", "description": "d", "status": "observed", "evidence": [{"file": "svc/main.py", "line": 4}], "files": ["svc/**"]},
+        ], "relationships": []}
+        path = os.path.join(d, "m.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(model, f)
+        self.assertEqual(run("generate_code_level.py", path, "--root", d).returncode, 0)
+        r = run("find_calls.py", path, "--root", d)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(path, encoding="utf-8") as f:
+            return json.load(f), r.stdout
+
+    def edges(self, m):
+        names = {e["id"]: e["name"] for e in m["elements"]}
+        return {(names[r["from"]], names[r["to"]]): r for r in m["relationships"] if r.get("generated")}
+
+    def test_ends_cover_whole_body(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.setup_repo(d)
+            r = run("scan_symbols.py", os.path.join(d, "src/routes/orders.ts"), "--root", d, "--json")
+            syms = {s["name"]: s for s in json.loads(r.stdout)}
+            self.assertEqual((syms["GET /orders"]["line"], syms["GET /orders"]["end"]), (3, 7))
+            r = run("scan_symbols.py", os.path.join(d, "src/lib/price.ts"), "--root", d, "--json")
+            self.assertEqual(json.loads(r.stdout)[0]["end"], 2)
+
+    def test_resolves_imports_barrels_jsx_templates_and_python(self):
+        with tempfile.TemporaryDirectory() as d:
+            m, out = self.setup_repo(d)
+            e = self.edges(m)
+            self.assertIn(("GET /orders", "requireUser()"), e)       # alias + barrel re-export
+            self.assertEqual(e[("GET /orders", "requireUser()")]["confidence"], "high")
+            self.assertIn(("GET /orders", "price()"), e)             # call inside a template literal, relative import
+            self.assertIn(("requireUser()", "check()"), e)           # same-file call
+            self.assertIn(("Card()", "Badge()"), e)                  # JSX render of a default import
+            self.assertEqual(e[("Card()", "Badge()")]["description"], "Renders Badge()")
+            self.assertIn(("Svc.a()", "Svc.b()"), e)                 # self.method
+            self.assertIn(("Svc.b()", "slugify()"), e)               # relative python import
+            self.assertIn(("Svc.b()", "helper()"), e)                # module alias attribute call
+            self.assertNotIn(("GET /orders", "oldGuard()"), e)       # mentioned only in a comment
+
+    def test_tags_unreferenced_and_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as d:
+            m, _ = self.setup_repo(d)
+            tags = {e["name"]: e.get("tags", []) for e in m["elements"] if e["type"] == "code"}
+            self.assertIn("unreferenced", tags["orphan()"])
+            self.assertNotIn("unreferenced", tags["requireUser()"])
+            n = len(m["relationships"])
+            path = os.path.join(d, "m.json")
+            self.assertEqual(run("find_calls.py", path, "--root", d).returncode, 0)
+            with open(path, encoding="utf-8") as f:
+                self.assertEqual(len(json.load(f)["relationships"]), n)
+            self.assertEqual(run("validate_model.py", path).returncode, 0)
+
+    def test_generator_keeps_hand_written_element_without_twin(self):
+        with tempfile.TemporaryDirectory() as d:
+            m, _ = self.setup_repo(d)
+            path = os.path.join(d, "m.json")
+            m["elements"].append({"id": "mine", "type": "code", "parent": "c_auth", "name": "requireUser()", "description": "by hand", "status": "observed", "evidence": [{"file": "src/auth/guard.ts", "line": 1}]})
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(m, f)
+            self.assertEqual(run("generate_code_level.py", path, "--root", d).returncode, 0)
+            with open(path, encoding="utf-8") as f:
+                m2 = json.load(f)
+            self.assertEqual(sum(1 for e in m2["elements"] if e["name"] == "requireUser()"), 1)
 
 
 class ExportTests(unittest.TestCase):
