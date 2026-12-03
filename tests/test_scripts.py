@@ -407,6 +407,28 @@ class OverlapTests(unittest.TestCase):
             self.assertEqual(sorted(x["mechanism"] for x in f["mechanisms"]), ["JWT (jsonwebtoken)", "Supabase Auth"])
             self.assertTrue(all(x["evidence"][0]["file"].startswith("src/auth/") for x in f["mechanisms"]))
 
+    def test_custom_hmac_and_manual_bearer_handling_count_as_auth_mechanisms(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.setup_repo(d)
+            extra = {"src/auth/code.ts": "import { createHmac } from 'crypto';\nexport function codeHmac(c) {\n  return createHmac('sha256', 'k').update(c).digest('hex');\n}\n",
+                     "src/auth/header.ts": "export function tokenOf(req) {\n  const h = req.headers.authorization || '';\n  return h.startsWith('Bearer ') ? h.slice(7) : null;\n}\n",
+                     "src/hooks/stripe.ts": "export function sig(b) {\n  return b + 'x'; // webhook signature, hmac mentioned in a comment only\n}\n"}
+            for rel, text in extra.items():
+                full = os.path.join(d, rel)
+                os.makedirs(os.path.dirname(full), exist_ok=True)
+                with open(full, "w", encoding="utf-8") as f:
+                    f.write(text)
+            path = os.path.join(d, "m.json")
+            self.assertEqual(run("find_overlaps.py", path, "--root", d).returncode, 0)
+            with open(path, encoding="utf-8") as f:
+                m = json.load(f)
+            f = next(f for f in m["findings"] if f["kind"] == "multiple_mechanisms" and f["concern"] == "authentication")
+            got = {x["mechanism"]: x for x in f["mechanisms"]}
+            self.assertIn("Custom HMAC tokens", got)
+            self.assertIn("Manual Bearer-token parsing", got)
+            self.assertEqual(got["Custom HMAC tokens"]["evidence"][0]["file"], "src/auth/code.ts")
+            self.assertEqual(got["Custom HMAC tokens"]["files"], 1)  # the comment-only mention is ignored
+
     def test_rerun_replaces_findings_and_model_stays_valid(self):
         with tempfile.TemporaryDirectory() as d:
             m, _ = self.setup_repo(d)

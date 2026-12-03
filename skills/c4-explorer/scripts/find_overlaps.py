@@ -45,6 +45,8 @@ CONCERNS = {
         "Clerk": r"@clerk/",
         "Auth0": r"auth0",
         "Server sessions": r"express-session|cookie-session|flask_login|django\.contrib\.auth",
+        "Custom HMAC tokens": r"\bcreateHmac\(|\bhmac\.new\(|crypto\.subtle\.sign\(\s*['\"]HMAC|\bHmacSHA\d*\(",
+        "Manual Bearer-token parsing": r"['\"`]Bearer\s|\.split\(['\"] ['\"]\)\[1\].*(?:auth|token)",
     },
     "HTTP client": {
         "axios": r"from ['\"]axios['\"]|require\(['\"]axios['\"]\)",
