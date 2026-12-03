@@ -715,6 +715,75 @@ create or replace function public.safe_fn(a int) returns int language sql securi
         self.assertIn("--container", r.stderr)
 
 
+class DependencyTests(unittest.TestCase):
+    FILES = {
+        "package.json": json.dumps({"name": "root", "scripts": {"build": "tsc -p .", "test": "vitest run"},
+                                    "dependencies": {"react": "^18.0.0", "lodash": "^4.0.0", "moment": "^2.0.0", "dayjs": "^1.0.0", "left-pad": "^1.0.0"},
+                                    "devDependencies": {"typescript": "^5", "vitest": "^1", "jest": "^29", "@types/node": "^20", "@types/lodash": "^4"}}, indent=2),
+        "apps/web/package.json": json.dumps({"name": "web", "dependencies": {"react": "^17.0.2", "zod": "^3"}}, indent=2),
+        "src/a.ts": "import React from 'react';\nimport get from 'lodash/get';\nimport dayjs from 'dayjs';\nimport express from 'express';\nimport fs from 'fs';\nimport p from 'node:path';\nimport x from './x';\nimport y from '@/y';\nexport const a = 1;\n",
+        "src/text.ts": "export const label = \"Promoted from 'Principal Stage Manager'\";\nexport const t = `moved from '${where}'`;\n",
+        "apps/web/src/b.ts": "import { z } from 'zod';\nimport React from 'react';\nimport type { T } from 'zod/v3';\nconst sharp = require('sharp');\nexport const b = 2;\n",
+        "svc/requirements.txt": "requests==2.31\nPyYAML>=6\nunused-lib\n",
+        "svc/main.py": "import os\nimport requests\nimport yaml\nimport numpy\nfrom pathlib import Path\n",
+    }
+
+    def run_deps(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(d, ignore_errors=True))
+        for rel, text in self.FILES.items():
+            full = os.path.join(d, rel)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "w", encoding="utf-8") as f:
+                f.write(text)
+        path = os.path.join(d, "m.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"version": "1", "name": "T", "elements": [{"id": "sys", "type": "system", "name": "T", "description": "d", "status": "observed", "evidence": [{"file": "src/a.ts", "line": 2}]}], "relationships": []}, f)
+        r = run("find_deps.py", path, "--root", d)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(path, encoding="utf-8") as f:
+            return d, path, json.load(f)
+
+    def of(self, m, kind, where=None):
+        return [f for f in m["findings"] if f["kind"] == kind and (where is None or f.get("manifest") == where)]
+
+    def test_unused_and_missing_packages(self):
+        d, path, m = self.run_deps()
+        unused = self.of(m, "dep_unused", "package.json")[0]
+        self.assertEqual(sorted(unused["packages"]), ["jest", "left-pad", "moment"])   # lodash (deep import), tsc/vitest (scripts), @types/* are fine
+        lp = next(i for i, l in enumerate(self.FILES["package.json"].split("\n"), 1) if '"left-pad"' in l)
+        self.assertIn(lp, [e["line"] for e in unused["evidence"]])   # evidence points at the declaring line
+        self.assertEqual(self.of(m, "dep_missing", "package.json")[0]["packages"], ["express"])   # builtins, node:, relative and @/ aliases are not packages
+        self.assertEqual(self.of(m, "dep_missing", "apps/web/package.json")[0]["packages"], ["sharp"])
+        self.assertEqual(self.of(m, "dep_unused", "apps/web/package.json"), [])
+
+    def test_two_libraries_for_one_job_and_version_drift(self):
+        d, path, m = self.run_deps()
+        ov = {f["category"]: sorted(f["packages"]) for f in self.of(m, "dep_overlap")}
+        self.assertEqual(ov, {"dates": ["dayjs", "moment"], "testing": ["jest", "vitest"]})
+        drift = self.of(m, "dep_version_drift")
+        self.assertEqual([(f["package"], sorted(f["versions"])) for f in drift], [("react", ["^17.0.2", "^18.0.0"])])
+
+    def test_python_requirements_are_checked_too(self):
+        d, path, m = self.run_deps()
+        self.assertEqual(self.of(m, "dep_unused", "svc/requirements.txt")[0]["packages"], ["unused-lib"])   # PyYAML is used as `yaml`
+        self.assertEqual(self.of(m, "dep_missing", "svc/requirements.txt")[0]["packages"], ["numpy"])        # os/pathlib are stdlib
+
+    def test_rerun_replaces_dep_findings_and_keeps_others(self):
+        d, path, m = self.run_deps()
+        n = len([f for f in m["findings"] if f["kind"].startswith("dep_")])
+        m["findings"].append({"id": "keep", "kind": "duplicate", "score": 1, "elements": [], "summary": "x", "evidence": []})
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(m, f)
+        self.assertEqual(run("find_deps.py", path, "--root", d).returncode, 0)
+        with open(path, encoding="utf-8") as f:
+            m2 = json.load(f)
+        self.assertEqual(len([f for f in m2["findings"] if f["kind"].startswith("dep_")]), n)
+        self.assertIn("keep", {f["id"] for f in m2["findings"]})
+        self.assertEqual(len({f["id"] for f in m2["findings"]}), len(m2["findings"]))
+        self.assertEqual(run("validate_model.py", path).returncode, 0)
+
+
 class ExportTests(unittest.TestCase):
     def test_mermaid(self):
         with tempfile.TemporaryDirectory() as d:
