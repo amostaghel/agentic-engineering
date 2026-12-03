@@ -67,6 +67,11 @@ def entropy(s):
     return -sum(n / len(s) * math.log2(n / len(s)) for n in c.values())
 
 
+def stripped_or_raw(lines, i, n):
+    """The call line and the next few lines (1-based i), for options passed on following lines."""
+    return lines[i - 1:i - 1 + n]
+
+
 def is_test(rel):
     return bool(sc.TEST_RE.search(rel)) or "/fixtures/" in rel or "/__mocks__/" in rel or rel.startswith(("fixtures/", "test/", "tests/"))
 
@@ -167,7 +172,14 @@ def main():
                 hit("sec_tls_off", rel, i, "certificate verification disabled")
             if code and not rel.endswith((".tsx", ".jsx")):
                 if re.search(r"\bjwt\.decode\(", ln):
-                    hit("sec_jwt_unverified", rel, i, "jwt.decode does not check the signature")
+                    if rel.endswith(".py"):   # PyJWT / python-jose verify by default; only a switched-off check is a problem
+                        window = " ".join(stripped_or_raw(lines, i, 4))
+                        if re.search(r"verify_signature['\"]?\s*[:=]\s*False|\bverify\s*=\s*False", window):
+                            hit("sec_jwt_unverified", rel, i, "signature verification switched off")
+                    else:   # jsonwebtoken's decode() never verifies
+                        hit("sec_jwt_unverified", rel, i, "jwt.decode does not check the signature")
+                if re.search(r"\bget_unverified_(?:claims|header)\(", ln):
+                    hit("sec_jwt_unverified", rel, i, "reads token claims without verifying them")
                 if re.search(r"ignoreExpiration\s*:\s*true", ln):
                     hit("sec_jwt_unverified", rel, i, "expired tokens are accepted")
                 if re.search(r"algorithms?\s*:\s*\[?\s*['\"]none['\"]", ln, re.I):

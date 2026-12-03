@@ -1008,6 +1008,8 @@ class SecurityTests(unittest.TestCase):
             "src/db.ts": "export async function a(id) {\n  return db.query(`SELECT * FROM users WHERE id = ${id}`);\n}\nexport async function b(id) {\n  return db.query('SELECT * FROM users WHERE id = $1', [id]);\n}\n",
             "svc/q.py": "def f(cur, x):\n    cur.execute(f\"select * from t where id={x}\")\n    cur.execute(\"select * from t where id=%s\", (x,))\n",
             "src/danger.ts": "export function d(code, el, html, dir) {\n  eval(code);\n  el.innerHTML = html;\n  el.innerHTML = '<b>ok</b>';\n  exec(`ls ${dir}`);\n}\n",
+            "svc/jwt_ok.py": "import jwt\n\ndef ok(t, key):\n    return jwt.decode(t, key, algorithms=['HS256'])\n",
+            "svc/jwt_bad.py": "import jwt\n\ndef bad(t):\n    a = jwt.decode(t, options={'verify_signature': False})\n    b = jwt.decode(\n        t, 'k',\n        options={\"verify_signature\": False},\n    )\n    return jwt.get_unverified_claims(t)\n",
             "src/tls.ts": "export const agent = new https.Agent({ rejectUnauthorized: false });\n",
             "src/client.tsx": "export const k = import.meta.env.VITE_SERVICE_ROLE_KEY;\nexport const App = () => null;\n",
             "__tests__/x.test.ts": f"eval('1');\nconst password = \"{self.HIGH}x\";\n",
@@ -1084,7 +1086,7 @@ class SecurityTests(unittest.TestCase):
         dang = self.spots(self.of(m, "sec_dangerous_call")[0])
         self.assertEqual(dang, {("src/danger.ts", 2), ("src/danger.ts", 3), ("src/danger.ts", 5)})   # eval, innerHTML = variable, exec(template); not the literal innerHTML or tests
         self.assertEqual(self.spots(self.of(m, "sec_tls_off")[0]), {("src/tls.ts", 1)})
-        self.assertEqual(self.spots(self.of(m, "sec_jwt_unverified")[0]), {("src/server.ts", 17)})
+        self.assertEqual(self.spots(self.of(m, "sec_jwt_unverified")[0]), {("src/server.ts", 17), ("svc/jwt_bad.py", 4), ("svc/jwt_bad.py", 5), ("svc/jwt_bad.py", 9)})   # JS decode() never verifies; Python decode() with a key does
         self.assertEqual(self.spots(self.of(m, "sec_cors_open")[0]), {("supabase/functions/hook/index.ts", 3)})
         self.assertEqual(self.of(m, "sec_cors_open")[0]["severity"], "low")
         self.assertEqual(self.spots(self.of(m, "sec_client_exposure")[0]), {("src/client.tsx", 1)})
