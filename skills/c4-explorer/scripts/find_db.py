@@ -537,7 +537,7 @@ def main():
         json.dump(model, fh, indent=2, ensure_ascii=False)
         fh.write("\n")
     ncols = sum(len(t["cols"]) for t in schema.tables.values())
-    print(f"{len(schema.tables)} tables/views ({ncols} columns), {len(schema.functions)} functions from {n_files} migration file{"s" if n_files != 1 else ""}")
+    print(f"{len(schema.tables)} tables/views ({ncols} columns), {len(schema.functions)} functions from {n_files} migration file{'s' if n_files != 1 else ''}")
     print(f"{sum(1 for r in rels if 'foreign' in r['technology'])} foreign keys, {len(usage)} code-to-database relationships, {len(F)} findings")
     for f in F:
         print(f"  [{f['kind']}] {f['summary']}")

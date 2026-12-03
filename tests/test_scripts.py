@@ -1689,6 +1689,32 @@ def downgrade():
         self.assertEqual(run("validate_model.py", path).returncode, 0)
 
 
+class OlderPythonCompatibilityTests(unittest.TestCase):
+    def test_no_f_string_syntax_that_only_python_3_12_accepts(self):
+        # Python 3.12 allows reusing the outer quote (or a backslash) inside an f-string expression; 3.9 to 3.11 raise a SyntaxError,
+        # and ast.parse(feature_version=...) does not notice. Check every source file for it.
+        import ast
+        import glob
+        problems = []
+        files = glob.glob(os.path.join(SCRIPTS, "*.py")) + [os.path.join(ROOT, "tests", "test_scripts.py")]
+        for path in files:
+            with open(path, encoding="utf-8") as f:
+                src = f.read()
+            tree = ast.parse(src)
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.JoinedStr):
+                    continue
+                seg = ast.get_source_segment(src, node) or ""
+                body = seg.lstrip("fFrRbBuU")
+                quote = body[:3] if body[:3] in ('"""', "'''") else body[:1]
+                for part in node.values:
+                    if isinstance(part, ast.FormattedValue):
+                        inner = ast.get_source_segment(src, part.value) or ""
+                        if quote in inner or "\\" in inner:
+                            problems.append(f"{os.path.basename(path)}:{node.lineno}: {inner[:60]!r}")
+        self.assertEqual(problems, [])
+
+
 class ExportTests(unittest.TestCase):
     def test_mermaid(self):
         with tempfile.TemporaryDirectory() as d:
