@@ -119,7 +119,7 @@ def validate(model):
         seen.add(key)
 
     for eid, el in elements.items():
-        if el.get("type") in ("person", "system", "container", "component") and eid not in touched:
+        if el.get("type") in ("person", "system", "container", "component") and eid not in touched and "db-generated" not in (el.get("tags") or []):   # unused tables are reported by db_unused_table
             children_touched = any(c.get("parent") == eid and cid in touched for cid, c in elements.items())
             if not children_touched:
                 warnings.append(f"element '{eid}': not connected to anything (orphan)")

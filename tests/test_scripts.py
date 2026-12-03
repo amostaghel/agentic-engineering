@@ -35,6 +35,17 @@ class ValidatorTests(unittest.TestCase):
         errors, _ = validate_model.validate(m)
         self.assertTrue(any(needle in e for e in errors), f"{needle!r} not in {errors}")
 
+    def test_unused_generated_db_elements_are_not_orphan_warnings(self):
+        m = load()
+        comp = next(e for e in m["elements"] if e["type"] == "component")
+        base = {"type": "component", "parent": comp["parent"], "name": "T", "technology": "sql", "description": "d", "status": "observed",
+                "evidence": [{"file": "a.sql", "line": 2}]}
+        m["elements"].append(dict(base, id="db_unused", tags=["db-generated"]))
+        m["elements"].append(dict(base, id="hand_orphan"))
+        _, warnings = validate_model.validate(m)
+        self.assertFalse(any("db_unused" in w and "orphan" in w for w in warnings), warnings)   # db_unused_table already reports it
+        self.assertTrue(any("hand_orphan" in w and "orphan" in w for w in warnings), warnings)
+
     def test_bare_uses_rejected(self):
         self.assertError(lambda m: m["relationships"][0].update(description="Uses"), "bare")
 
