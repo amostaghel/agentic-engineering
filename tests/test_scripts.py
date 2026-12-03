@@ -830,6 +830,26 @@ class DependencyTests(unittest.TestCase):
         self.assertEqual(self.of(m, "dep_unused", "svc/requirements.txt")[0]["packages"], ["unused-lib"])   # PyYAML is used as `yaml`
         self.assertEqual(self.of(m, "dep_missing", "svc/requirements.txt")[0]["packages"], ["numpy"])        # os/pathlib are stdlib
 
+    def test_python_requirements_work_without_sys_stdlib_module_names(self):
+        # that attribute only exists from Python 3.10; older Pythons must still find missing requirements
+        d = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(d, ignore_errors=True))
+        for rel, text in self.FILES.items():
+            full = os.path.join(d, rel)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "w", encoding="utf-8") as f:
+                f.write(text)
+        path = os.path.join(d, "m.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"version": "1", "name": "T", "elements": [{"id": "sys", "type": "system", "name": "T", "description": "d", "status": "observed", "evidence": [{"file": "svc/requirements.txt", "line": 1}]}], "relationships": []}, f)
+        script = os.path.join(SCRIPTS, "find_deps.py")
+        code = f"import sys, runpy; del sys.stdlib_module_names; sys.argv = [{script!r}, {path!r}, '--root', {d!r}]; runpy.run_path({script!r}, run_name='__main__')"
+        r = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr[-400:])
+        with open(path, encoding="utf-8") as f:
+            m = json.load(f)
+        self.assertEqual(self.of(m, "dep_missing", "svc/requirements.txt")[0]["packages"], ["numpy"])   # os and pathlib are stdlib even here
+
     def test_rerun_replaces_dep_findings_and_keeps_others(self):
         d, path, m = self.run_deps()
         n = len([f for f in m["findings"] if f["kind"].startswith("dep_")])
