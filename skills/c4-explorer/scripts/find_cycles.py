@@ -21,6 +21,7 @@ import sys
 from collections import defaultdict, deque
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import console  # noqa: E402,F401
 from stamp import stamp  # noqa: E402
 import scan_symbols as sc  # noqa: E402
 from find_calls import Finder, JS_IMPORT, JS_REQUIRE, JS_REEXPORT  # noqa: E402

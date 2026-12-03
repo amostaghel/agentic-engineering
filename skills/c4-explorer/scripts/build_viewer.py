@@ -13,6 +13,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import console  # noqa: E402,F401
 import validate_model  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))

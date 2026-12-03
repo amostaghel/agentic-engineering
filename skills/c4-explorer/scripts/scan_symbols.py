@@ -20,6 +20,9 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import console  # noqa: E402,F401
+
 SKIP_DIRS = {".git", "node_modules", "dist", "build", "out", ".next", "__pycache__", "venv", ".venv", "env", "vendor",
              "target", ".idea", ".vscode", "coverage", ".turbo", ".cache", "site-packages", ".mypy_cache", ".pytest_cache"}
 EXTS = {".py": "py", ".ts": "js", ".tsx": "js", ".js": "js", ".jsx": "js", ".mjs": "js", ".cjs": "js", ".go": "go",

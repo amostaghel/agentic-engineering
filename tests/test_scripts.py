@@ -1191,6 +1191,15 @@ class PerformanceTests(unittest.TestCase):
         self.assertEqual(self.spots(m, "perf_heavy_import"), {("src/ui.tsx", 1), ("src/ui.tsx", 2), ("src/ui.tsx", 4)})
         self.assertEqual(self.spots(m, "perf_effect_no_deps"), {("src/ui.tsx", 6)})   # has deps, or does no fetching: fine
 
+    def test_prints_survive_a_console_that_cannot_show_unicode(self):
+        # Windows consoles often default to a legacy code page; the summaries contain characters like the multiplication sign
+        d, path, m = self.setup_repo()
+        env = dict(os.environ, PYTHONIOENCODING="ascii:strict")
+        for script in ("find_performance.py", "find_quality.py", "validate_model.py"):
+            args = [path] if script == "validate_model.py" else [path, "--root", d]
+            r = subprocess.run([sys.executable, os.path.join(SCRIPTS, script), *args], capture_output=True, text=True, env=env)   # not -I: -I would ignore the env var
+            self.assertEqual(r.returncode, 0, f"{script}: {r.stderr[-300:]}")
+
     def test_rerun_replaces_findings_and_model_stays_valid(self):
         d, path, m = self.setup_repo()
         n = len([f for f in m["findings"] if f["kind"].startswith("perf_")])

@@ -1,12 +1,15 @@
 {
   "name": "c4-explorer-marketplace",
-  "owner": { "name": "c4-explorer" },
+  "owner": {
+    "name": "amostaghel"
+  },
   "plugins": [
     {
       "name": "c4-explorer",
       "source": "./",
       "description": "Interactive C4 architecture explorer skill: scan a codebase, build one model, click through every level.",
-      "version": "0.1.0"
+      "version": "0.2.0"
     }
-  ]
+  ],
+  "description": "Claude Code skill that maps a codebase into one evidence-backed C4 model with an offline click-through viewer and built-in architecture, security, performance and quality checks."
 }

@@ -1,6 +1,19 @@
 {
   "name": "c4-explorer",
   "description": "Map any codebase into one evidence-backed C4 model and explore it level by level in an offline, click-through HTML viewer. Exports Mermaid and Structurizr DSL.",
-  "version": "0.1.0",
-  "license": "MIT"
+  "version": "0.2.0",
+  "license": "MIT",
+  "author": {
+    "name": "amostaghel"
+  },
+  "homepage": "https://github.com/amostaghel/c4-explorer",
+  "repository": "https://github.com/amostaghel/c4-explorer",
+  "keywords": [
+    "c4",
+    "architecture",
+    "diagrams",
+    "code-review",
+    "security",
+    "documentation"
+  ]
 }
