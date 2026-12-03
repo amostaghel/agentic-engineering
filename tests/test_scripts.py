@@ -115,6 +115,14 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(set(inside), {"loan_create", "loan_return", "loan_renew", "loan_validate"})
         self.assertIn(("loan_create", "loan_validate"), {(a, b) for a, b, _ in edges})
 
+    def test_findings_panel_has_filters(self):
+        with open(os.path.join(ROOT, "skills", "c4-explorer", "assets", "viewer.html"), encoding="utf-8") as f:
+            html = f.read()
+        for needle in ("F_GROUPS", "fMatch", 'id="fq"', "data-clear", "No findings match these filters"):
+            self.assertIn(needle, html)
+        for prefix in ("sec_", "perf_", "quality_", "db_", "dep_", "cycle_", "churn_"):
+            self.assertIn(f"'{prefix}'", html)   # every layer has a filter group
+
 
 class ScannerTests(unittest.TestCase):
     def scan(self, name, text):
