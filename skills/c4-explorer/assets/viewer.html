@@ -642,7 +642,7 @@ function evLink(ev) {
   if (M.root) return `<a href="vscode://file/${encodeURI(M.root.replace(/\/$/, '') + '/' + ev.file)}${ev.line ? ':' + ev.line : ''}" title="Open in VS Code"><code>${esc(label)}</code></a>${ev.note ? ' — ' + esc(ev.note) : ''}`;
   return `<code>${esc(label)}</code>${ev.note ? ' — ' + esc(ev.note) : ''}`;
 }
-const KIND_LABEL = { db_rls_missing: 'Database: row-level security off', db_policy_open: 'Database: open policies', db_rls_no_policies: 'Database: RLS on, no policies', db_definer_no_search_path: 'Database: SECURITY DEFINER without search_path', db_table_not_in_migrations: 'Database: tables created outside migrations', db_missing_object: 'Database: used in code, not in migrations', db_unused_table: 'Database: tables no code references', dep_unused: 'Dependencies: declared, never used', dep_missing: 'Dependencies: used, not declared', dep_overlap: 'Dependencies: two libraries for one job', dep_version_drift: 'Dependencies: version drift', cycle_files: 'Circular imports between files', cycle_components: 'Circular calls between components', multiple_mechanisms: 'Competing mechanisms', duplicate_file: 'Copied files and folders', duplicate: 'Near-duplicate code', similar_name: 'Similar names' };
+const KIND_LABEL = { db_rls_missing: 'Database: row-level security off', db_policy_open: 'Database: open policies', db_rls_no_policies: 'Database: RLS on, no policies', db_definer_no_search_path: 'Database: SECURITY DEFINER without search_path', db_table_not_in_migrations: 'Database: tables created outside migrations', db_missing_object: 'Database: used in code, not in migrations', db_unused_table: 'Database: tables no code references', dep_unused: 'Dependencies: declared, never used', dep_missing: 'Dependencies: used, not declared', dep_overlap: 'Dependencies: two libraries for one job', dep_version_drift: 'Dependencies: version drift', cycle_files: 'Circular imports between files', cycle_components: 'Circular calls between components', churn_hotspot: 'History: most-changed files', churn_fix_heavy: 'History: patched again and again', churn_compound: 'History: busy files that also have problems', multiple_mechanisms: 'Competing mechanisms', duplicate_file: 'Copied files and folders', duplicate: 'Near-duplicate code', similar_name: 'Similar names' };
 function renderFindings() {
   const p = document.getElementById('panel'), F = M.findings || [];
   let h = `<h2>Findings (${F.length})</h2><div class="kind">Leads to check, not verdicts</div><p style="color:var(--muted)">A duplicate may be deliberate; two mechanisms may be a migration in progress. Each lead says what was matched.</p>`;
@@ -653,7 +653,8 @@ function renderFindings() {
     list.forEach(f => {
       h += `<li><b>${esc(f.concern ? f.concern + ': ' : '')}</b>${esc(f.summary)}`;
       if (f.mechanisms) h += '<ul>' + f.mechanisms.map(m => `<li>${esc(m.mechanism)} <span style="color:var(--muted)">(${m.files} file${m.files === 1 ? '' : 's'})</span><br>${(m.evidence || []).map(evLink).join('<br>')}</li>`).join('') + '</ul>';
-      else if (!(f.elements || []).length) h += '<br>' + (f.evidence || []).map(evLink).join('<br>') + (f.files ? `<br><span style="color:var(--muted)">${f.files.length} file pairs, e.g. ${esc(f.files[0][0])} ↔ ${esc(f.files[0][1])}</span>` : '');
+      else if (!(f.elements || []).length) h += '<br>' + (f.evidence || []).map(evLink).join('<br>') + (f.files && Array.isArray(f.files[0]) ? `<br><span style="color:var(--muted)">${f.files.length} file pairs, e.g. ${esc(f.files[0][0])} ↔ ${esc(f.files[0][1])}</span>` : '')
+        + (f.files && f.files[0] && f.files[0].file ? '<br>' + f.files.map(x => `<span style="color:var(--muted)">${esc(x.file)}: ${x.commits} commits, ${x.fixes} fixes, ${x.authors} author${x.authors === 1 ? '' : 's'}${x.kinds ? ' · ' + esc(x.kinds.join(', ')) : ''}</span>`).join('<br>') : '');
       else h += '<br>' + (f.elements || []).filter(i => els.has(i)).slice(0, 40).map(i => `<a data-o="${esc(i)}">${esc(els.get(i).name)}</a>`).join(' · ') + (f.score && f.score < 1 ? ` <span style="color:var(--muted)">(${Math.round(f.score * 100)}% similar)</span>` : '');
       if (f.note) h += `<br><span style="color:var(--muted)">${esc(f.note)}</span>`;
       h += '</li>';
@@ -687,6 +688,9 @@ function renderPanel() {
   if (tg.includes('unreferenced')) h += '<span class="badge b-inf" title="The name appears nowhere else in the source. Check before deleting: entry points and public APIs look the same.">never referenced</span>';
   if (tg.includes('tests_only')) h += '<span class="badge b-inf" title="Only test files mention this name.">only used in tests</span>';
   if (e.description) h += `<p>${esc(e.description)}</p>`;
+  const hist = e.evidence && e.evidence[0] && M.churn && M.churn.files && M.churn.files[e.evidence[0].file];
+  if (hist) h += `<p style="color:var(--muted)">File history: ${hist.commits} commit${hist.commits === 1 ? '' : 's'} (${hist.fixes} fixes) by ${hist.authors} author${hist.authors === 1 ? '' : 's'}, last changed ${esc((hist.last || '').slice(0, 10))}.</p>`;
+  if (e.type === 'component' && e.churn) h += `<p style="color:var(--muted)">History: ${e.churn.commits} commits (${e.churn.fixes} fixes) across ${e.churn.files} files; busiest: ${esc(e.churn.hottest)}.</p>`;
   const inF = (M.findings || []).filter(f => (f.elements || []).includes(id));
   if (inF.length) h += `<h3>Findings (${inF.length})</h3><ul>` + inF.map(f => `<li>${esc(f.summary)}</li>`).join('') + '</ul>';
   if (nk && id !== cur.focus) h += `<button class="btn" id="drill">Open ${esc(e.name)} ▸ (${nk})</button>`;

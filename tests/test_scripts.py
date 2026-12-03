@@ -846,6 +846,96 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(run("validate_model.py", path).returncode, 0)
 
 
+class ChurnTests(unittest.TestCase):
+    def git(self, d, *args, who="Ann", date="2025-06-01T12:00:00"):
+        env = dict(os.environ, GIT_AUTHOR_NAME=who, GIT_COMMITTER_NAME=who, GIT_AUTHOR_EMAIL=who.lower() + "@x.io", GIT_COMMITTER_EMAIL=who.lower() + "@x.io",
+                   GIT_AUTHOR_DATE=date, GIT_COMMITTER_DATE=date)
+        r = subprocess.run(["git", "-C", d, *args], capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def commit(self, d, files, msg, **kw):
+        for rel, text in files.items():
+            full = os.path.join(d, rel)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "w", encoding="utf-8") as f:
+                f.write(text)
+        self.git(d, "add", "-A")
+        self.git(d, "commit", "-q", "-m", msg, **kw)
+
+    def setup_repo(self, extra_args=()):
+        d = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(d, ignore_errors=True))
+        self.git(d, "init", "-q")
+        self.commit(d, {"src/a.ts": "export const a = 0;\n", "src/b.ts": "export const b = 0;\n", "src/c.ts": "export const c = 0;\n"}, "feat: start", date="2020-01-01T10:00:00")
+        for i in range(1, 6):
+            self.commit(d, {"src/a.ts": f"export const a = {i};\n"}, ("fix: patch a again" if i % 2 else "feat: tweak a") + f" {i}", date=f"2025-0{i}-10T10:00:00")
+        self.commit(d, {"src/c.ts": "export const c = 1;\n"}, "feat: c", who="Bo", date="2025-05-20T10:00:00")
+        self.git(d, "mv", "src/b.ts", "src/b2.ts")
+        self.git(d, "commit", "-q", "-m", "refactor: rename b", date="2025-05-25T10:00:00")
+        self.commit(d, {"src/b2.ts": "export const b = 9;\n"}, "fix: b2", date="2025-05-30T10:00:00")
+        ev = [{"file": "src/a.ts", "line": 1}]
+        comp = lambda i, g: {"id": i, "type": "component", "parent": "web", "name": i, "technology": "ts", "description": "d", "status": "observed", "evidence": ev, "files": [g]}
+        model = {"version": "1", "name": "T", "elements": [
+            {"id": "sys", "type": "system", "name": "T", "description": "d", "status": "observed", "evidence": ev},
+            {"id": "web", "type": "container", "parent": "sys", "name": "Web", "technology": "x", "description": "d", "status": "observed", "evidence": ev},
+            comp("c_all", "src/**")],
+            "relationships": [], "findings": [{"id": "x1", "kind": "duplicate", "score": 1, "elements": [], "summary": "dup", "evidence": [{"file": "src/a.ts", "line": 1}]}]}
+        path = os.path.join(d, "m.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(model, f)
+        r = run("generate_code_level.py", path, "--root", d)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = run("find_churn.py", path, "--root", d, *extra_args)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(path, encoding="utf-8") as f:
+            return d, path, json.load(f)
+
+    def test_counts_commits_fixes_authors_and_follows_renames(self):
+        d, path, m = self.setup_repo()
+        files = m["churn"]["files"]
+        self.assertEqual(files["src/a.ts"]["commits"], 6)
+        self.assertEqual(files["src/a.ts"]["fixes"], 3)
+        self.assertEqual(files["src/a.ts"]["authors"], 1)
+        self.assertEqual(files["src/c.ts"]["authors"], 2)
+        self.assertEqual(files["src/b2.ts"]["commits"], 3)       # create, rename, fix: counted across the rename
+        self.assertNotIn("src/b.ts", files)                      # the old name no longer exists
+        self.assertEqual(files["src/a.ts"]["last"][:10], "2025-05-10")
+
+    def test_hotspot_fix_heavy_and_compound_findings(self):
+        d, path, m = self.setup_repo()
+        kinds = {f["kind"]: f for f in m["findings"] if f["kind"].startswith("churn_")}
+        self.assertEqual(kinds["churn_hotspot"]["files"][0]["file"], "src/a.ts")
+        self.assertIn("src/a.ts", kinds["churn_hotspot"]["summary"])
+        self.assertEqual([x["file"] for x in kinds["churn_fix_heavy"]["files"]], ["src/a.ts"])   # 3 of 6 are fixes; b2.ts has too few commits
+        self.assertEqual([x["file"] for x in kinds["churn_compound"]["files"]], ["src/a.ts"])    # busiest AND named by another finding
+        self.assertIn("duplicate", kinds["churn_compound"]["files"][0]["kinds"])
+
+    def test_components_get_a_churn_summary(self):
+        d, path, m = self.setup_repo()
+        c = next(e for e in m["elements"] if e["id"] == "c_all")
+        self.assertEqual(c["churn"]["commits"], 6 + 3 + 2)
+        self.assertEqual(c["churn"]["hottest"], "src/a.ts")
+
+    def test_since_limits_the_window(self):
+        d, path, m = self.setup_repo(("--since", "2025-01-01"))
+        self.assertEqual(m["churn"]["files"]["src/a.ts"]["commits"], 5)   # the 2020 commit is outside the window
+
+    def test_not_a_git_repo_is_a_clear_error_and_rerun_is_clean(self):
+        d, path, m = self.setup_repo()
+        n = len([f for f in m["findings"] if f["kind"].startswith("churn_")])
+        self.assertEqual(run("find_churn.py", path, "--root", d).returncode, 0)
+        with open(path, encoding="utf-8") as f:
+            m2 = json.load(f)
+        self.assertEqual(len([f for f in m2["findings"] if f["kind"].startswith("churn_")]), n)
+        self.assertEqual(len({f["id"] for f in m2["findings"]}), len(m2["findings"]))
+        self.assertEqual(run("validate_model.py", path).returncode, 0)
+        plain = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(plain, ignore_errors=True))
+        r = run("find_churn.py", path, "--root", plain)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("git", r.stderr.lower())
+
+
 class ExportTests(unittest.TestCase):
     def test_mermaid(self):
         with tempfile.TemporaryDirectory() as d:
