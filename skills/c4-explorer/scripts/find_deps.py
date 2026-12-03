@@ -267,10 +267,25 @@ def main():
     for mf, deps in declared_of.items():
         for name, (sect, ver) in deps.items():
             versions[name].setdefault(ver.strip(), mf)
+    def major(v):
+        m = re.search(r"(\d+)", v)
+        return int(m.group(1)) if m else None
+
+    minor_only = []
     for name, vs in sorted(versions.items()):
-        if len(vs) > 1 and not any(v.startswith(("workspace:", "file:", "link:", "git", "http")) for v in vs):
-            add("dep_version_drift", f"{name} is declared with different versions: " + ", ".join(f"{v} in {mf}" for v, mf in sorted(vs.items())),
-                [{"file": mf, "line": line_of(manifests[mf][1], name)} for mf in vs.values()], package=name, versions=sorted(vs))
+        if len(vs) < 2 or any(v.startswith(("workspace:", "file:", "link:", "git", "http", "npm:")) for v in vs):
+            continue
+        ev = [{"file": mf, "line": line_of(manifests[mf][1], name)} for mf in vs.values()]
+        if len({major(v) for v in vs}) > 1:
+            add("dep_version_drift", f"{name} is declared with different major versions: " + ", ".join(f"{v} in {mf}" for v, mf in sorted(vs.items())),
+                ev, package=name, versions=sorted(vs), level="major",
+                note="Different majors can mean two copies installed or incompatible APIs between packages.")
+        else:
+            minor_only.append((name, vs, ev))
+    if minor_only:
+        add("dep_version_drift", f"{len(minor_only)} package{'s differ' if len(minor_only) != 1 else ' differs'} only in minor/patch version between manifests: " + ", ".join(n for n, _, _ in minor_only[:20]) + (" ..." if len(minor_only) > 20 else ""),
+            [e[0] for _, _, e in minor_only[:10]], packages=[n for n, _, _ in minor_only], level="minor",
+            note="Usually harmless, but it makes installs differ between packages; aligning them is a quick tidy-up.")
 
     for i, f in enumerate(findings, 1):
         f["id"] = f"dep{i}"

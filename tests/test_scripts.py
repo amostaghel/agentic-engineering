@@ -720,10 +720,10 @@ class DependencyTests(unittest.TestCase):
         "package.json": json.dumps({"name": "root", "scripts": {"build": "tsc -p .", "test": "vitest run"},
                                     "dependencies": {"react": "^18.0.0", "lodash": "^4.0.0", "moment": "^2.0.0", "dayjs": "^1.0.0", "left-pad": "^1.0.0"},
                                     "devDependencies": {"typescript": "^5", "vitest": "^1", "jest": "^29", "@types/node": "^20", "@types/lodash": "^4"}}, indent=2),
-        "apps/web/package.json": json.dumps({"name": "web", "dependencies": {"react": "^17.0.2", "zod": "^3"}}, indent=2),
+        "apps/web/package.json": json.dumps({"name": "web", "dependencies": {"react": "^17.0.2", "zod": "^3", "dayjs": "^1.11.0"}}, indent=2),
         "src/a.ts": "import React from 'react';\nimport get from 'lodash/get';\nimport dayjs from 'dayjs';\nimport express from 'express';\nimport fs from 'fs';\nimport p from 'node:path';\nimport x from './x';\nimport y from '@/y';\nexport const a = 1;\n",
         "src/text.ts": "export const label = \"Promoted from 'Principal Stage Manager'\";\nexport const t = `moved from '${where}'`;\n",
-        "apps/web/src/b.ts": "import { z } from 'zod';\nimport React from 'react';\nimport type { T } from 'zod/v3';\nconst sharp = require('sharp');\nexport const b = 2;\n",
+        "apps/web/src/b.ts": "import { z } from 'zod';\nimport dayjs from 'dayjs';\nimport React from 'react';\nimport type { T } from 'zod/v3';\nconst sharp = require('sharp');\nexport const b = 2;\n",
         "svc/requirements.txt": "requests==2.31\nPyYAML>=6\nunused-lib\n",
         "svc/main.py": "import os\nimport requests\nimport yaml\nimport numpy\nfrom pathlib import Path\n",
     }
@@ -762,7 +762,11 @@ class DependencyTests(unittest.TestCase):
         ov = {f["category"]: sorted(f["packages"]) for f in self.of(m, "dep_overlap")}
         self.assertEqual(ov, {"dates": ["dayjs", "moment"], "testing": ["jest", "vitest"]})
         drift = self.of(m, "dep_version_drift")
-        self.assertEqual([(f["package"], sorted(f["versions"])) for f in drift], [("react", ["^17.0.2", "^18.0.0"])])
+        major = [f for f in drift if f["level"] == "major"]
+        self.assertEqual([(f["package"], sorted(f["versions"])) for f in major], [("react", ["^17.0.2", "^18.0.0"])])
+        minor = [f for f in drift if f["level"] == "minor"]
+        self.assertEqual(len(minor), 1)                                   # compatible ranges are one summary line, not one finding each
+        self.assertEqual(minor[0]["packages"], ["dayjs"])
 
     def test_python_requirements_are_checked_too(self):
         d, path, m = self.run_deps()
