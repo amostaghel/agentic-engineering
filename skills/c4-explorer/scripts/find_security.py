@@ -19,6 +19,9 @@ Findings (kind -> severity):
   sec_tls_off           certificate verification switched off (high)
   sec_jwt_unverified    jwt.decode without verification, expired tokens accepted, "none" algorithm (high)
   sec_cors_open         Access-Control-Allow-Origin "*" or cors() with defaults (low)
+  sec_weak_default      a secret read from the environment that falls back to a hardcoded value, such as
+                        os.environ.get('SECRET_KEY') or 'dev-key' or process.env.JWT_SECRET || 'secret': if the
+                        variable is missing in production, the app runs with a key anyone can read (medium)
   sec_client_exposure   secret-looking variables exposed to browser bundles (VITE_/NEXT_PUBLIC_ ...SECRET)
                         or the service-role key used in front-end files (high)
 Tests and fixtures are skipped for everything except provider-format keys and private keys.
@@ -45,11 +48,16 @@ import scan_symbols as sc  # noqa: E402
 
 TEXT_EXT = set(sc.EXTS) | {".json", ".yml", ".yaml", ".toml", ".sh", ".env", ".cfg", ".ini", ".tf", ".conf", ".properties"}
 SEVERITY = {"sec_secret": "high", "sec_env_committed": "high", "sec_tls_off": "high", "sec_jwt_unverified": "high", "sec_client_exposure": "high",
-            "sec_unauth_route": "medium", "sec_open_function": "medium", "sec_sql_concat": "medium", "sec_dangerous_call": "medium", "sec_cors_open": "low"}
+            "sec_unauth_route": "medium", "sec_open_function": "medium", "sec_sql_concat": "medium", "sec_dangerous_call": "medium", "sec_cors_open": "low", "sec_weak_default": "medium"}
 ORDER = list(SEVERITY)
 PLACEHOLDER = re.compile(r"env\(|example|your|xxx|placeholder|changeme|change_me|dummy|sample|fake|todo|<|>|\$\{|process\.env|\{\{|%s|\.\.\.|test", re.I)
 AUTH_RX = re.compile(r"auth|require\w*|protect|guard|verify|jwt|session|isadmin|admin|permission|role|apikey|api_key|passport|depends|current_user|login", re.I)
 BODY_AUTH_RX = re.compile(r"auth|getuser|req\.user|session|verify|token|apikey|api_key|x-api-key|signature|webhook|isadmin|requirerole|jwt|bearer|credential|cookie|current_user|depends\(", re.I)
+SECRET_NAME = r"[A-Za-z0-9_]*(?:SECRET|PASSWORD|PASSWD|TOKEN|API_?KEY|PRIVATE_?KEY|SIGNING|SALT|CREDENTIAL)[A-Za-z0-9_]*"
+WEAK_DEFAULT = [
+    re.compile(r"os\.(?:environ\.get|getenv)\(\s*['\"](" + SECRET_NAME + r")['\"]\s*(?:,\s*(['\"])[^'\"\s<][^'\"\s]*\2\s*\)|\)\s*or\s*(['\"])[^'\"\s<][^'\"\s]*\3)", re.I),
+    re.compile(r"(?:process\.env\.(" + SECRET_NAME + r")|process\.env\[\s*['\"](" + SECRET_NAME + r")['\"]\s*\]|Deno\.env\.get\(\s*['\"](" + SECRET_NAME + r")['\"]\s*\))\s*(?:\|\||\?\?)\s*(['\"`])[^'\"`\s<][^'\"`\s]*\4", re.I),
+]
 SQL_WORD = re.compile(r"\b(select|insert|update|delete|from|where|values)\b", re.I)
 
 PROVIDER_KEYS = [
@@ -186,6 +194,13 @@ def main():
                     hit("sec_jwt_unverified", rel, i, "expired tokens are accepted")
                 if re.search(r"algorithms?\s*:\s*\[?\s*['\"]none['\"]", ln, re.I):
                     hit("sec_jwt_unverified", rel, i, "'none' algorithm allowed")
+            if code and not is_test(rel):
+                for rx in WEAK_DEFAULT:
+                    wm = rx.search(ln)
+                    if wm:
+                        name = next(g for g in wm.groups() if g and re.fullmatch(SECRET_NAME, g, re.I))
+                        hit("sec_weak_default", rel, i, f"{name} falls back to a hardcoded value")   # the value itself is never recorded
+                        break
             if re.search(r"Access-Control-Allow-Origin['\"]?\s*[:,=]\s*['\"]\*['\"]|origin\s*:\s*(['\"]\*['\"]|true)\b|\bcors\(\s*\)", ln) and not ln.lstrip().startswith(("//", "#", "*")):
                 hit("sec_cors_open", rel, i, "any origin may call this")
             if code:
@@ -257,12 +272,14 @@ def main():
         "sec_tls_off": "Disabling certificate checks allows man-in-the-middle attacks; fix the certificate instead.",
         "sec_jwt_unverified": "Decode-only tokens can be forged; use verify with a fixed algorithm and keep expiry checks on.",
         "sec_cors_open": "Fine for a truly public, credential-free API. Never combine with cookies or credentials; prefer an allow-list.",
+        "sec_weak_default": "If the environment variable is missing in production, the app silently runs with a key that is in the source. Fail at startup when it is unset, and rotate the key if it was ever used for real.",
         "sec_client_exposure": "Anything in a browser bundle is public. Keep secrets and the service-role key on the server.",
     }
     summaries = {
         "sec_secret": "hardcoded credential", "sec_env_committed": "committed env file", "sec_unauth_route": "state-changing route with no visible auth check",
         "sec_open_function": "serverless function with no visible auth", "sec_sql_concat": "SQL built from strings", "sec_dangerous_call": "dangerous call",
         "sec_tls_off": "TLS verification disabled", "sec_jwt_unverified": "unverified or weak JWT handling", "sec_cors_open": "wide-open CORS", "sec_client_exposure": "secret exposed to the browser",
+        "sec_weak_default": "secret with a hardcoded fallback",
     }
     findings = []
     for kind in ORDER:

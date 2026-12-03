@@ -1050,6 +1050,13 @@ class SecurityTests(unittest.TestCase):
             "src/danger.ts": "export function d(code, el, html, dir) {\n  eval(code);\n  el.innerHTML = html;\n  el.innerHTML = '<b>ok</b>';\n  exec(`ls ${dir}`);\n}\n",
             "svc/jwt_ok.py": "import jwt\n\ndef ok(t, key):\n    return jwt.decode(t, key, algorithms=['HS256'])\n",
             "svc/jwt_bad.py": "import jwt\n\ndef bad(t):\n    a = jwt.decode(t, options={'verify_signature': False})\n    b = jwt.decode(\n        t, 'k',\n        options={\"verify_signature\": False},\n    )\n    return jwt.get_unverified_claims(t)\n",
+            "svc/settings.py": "import os\nSECRET_KEY = os.environ.get('SECRET_KEY') or 'you-will-never-guess'\nJWT_SECRET = os.getenv('JWT_SECRET', 'dev-signing-key-123')\n"
+                               "API_TOKEN = os.environ.get('API_TOKEN', 'changeme')\nDB_NAME = os.environ.get('DB_NAME', 'appdb')\nHARD = os.environ['SECRET_KEY']\nEMPTY = os.environ.get('SESSION_SECRET', '')\n"
+                               "ENV = os.environ.get('ENV_NAME', 'development')\n"
+                               "MSG = os.environ.get('OPENAI_API_KEY', '<your OpenAI API key if not set as env var>')\nSPACED = os.getenv('API_TOKEN', 'set me in the environment')\n",
+            "src/settings.ts": "export const a = process.env.JWT_SECRET || 'fallback-signing-secret';\nexport const b = process.env.API_TOKEN ?? 'some-long-default-token';\n"
+                               "export const c = process.env.PORT || '3000';\nexport const d = process.env.STRIPE_KEY;\nexport const e = process.env.SESSION_SECRET || '';\n"
+                               "export const f = Deno.env.get('SIGNING_SECRET') ?? 'deno-default-secret-value';\n",
             "src/tls.ts": "export const agent = new https.Agent({ rejectUnauthorized: false });\n",
             "src/client.tsx": "export const k = import.meta.env.VITE_SERVICE_ROLE_KEY;\nexport const App = () => null;\n",
             "__tests__/x.test.ts": f"eval('1');\nconst password = \"{self.HIGH}x\";\n",
@@ -1120,6 +1127,15 @@ class SecurityTests(unittest.TestCase):
         d, path, m, raw, out = self.setup_repo()
         f = self.of(m, "sec_sql_concat")[0]
         self.assertEqual({(e["file"], e["line"]) for e in f["examples"]}, {("src/db.ts", 2), ("svc/q.py", 2)})   # parameterised queries are fine
+
+    def test_secrets_with_a_hardcoded_fallback(self):
+        d, path, m, raw, out = self.setup_repo()
+        f = self.of(m, "sec_weak_default")[0]
+        self.assertEqual(f["severity"], "medium")
+        self.assertEqual(self.spots(f), {("svc/settings.py", 2), ("svc/settings.py", 3), ("svc/settings.py", 4), ("src/settings.ts", 1), ("src/settings.ts", 2), ("src/settings.ts", 6)})
+        # a placeholder fallback (changeme) is just as live as a clever one; non-secret names (DB_NAME, PORT, ENV_NAME), empty defaults, lookups with no default and defaults that are plainly messages (<...> or with spaces) are not flagged
+        self.assertNotIn("you-will-never-guess", json.dumps(m))   # the value is never copied into the model
+        self.assertNotIn("fallback-signing-secret", json.dumps(m))
 
     def test_dangerous_calls_tls_jwt_cors_and_client_exposure(self):
         d, path, m, raw, out = self.setup_repo()

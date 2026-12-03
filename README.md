@@ -37,7 +37,7 @@ If `python3` is not found on your machine, tell Claude which command runs Python
 | Dependencies | declared but never imported, imported but not declared, two libraries for one job, version drift |
 | Circular | files that import each other in a loop, components that call each other in a loop |
 | History | most-changed files, files patched again and again (from git) |
-| Security | hardcoded secrets (never echoed), committed env files, routes with no visible auth check, SQL built from strings, dangerous calls, TLS off, unverified JWTs, open CORS |
+| Security | hardcoded secrets (never echoed), committed env files, routes with no visible auth check, secrets that fall back to a hardcoded value when the environment variable is missing, SQL built from strings, dangerous calls, TLS off, unverified JWTs, open CORS |
 | Performance | calls inside loops, queries that read a whole table, foreign keys with no index, blocking calls, heavy imports, effects that run on every render |
 | Quality | long functions, huge files, components no test mentions, and an A to F grade per component with the reasons |
 
