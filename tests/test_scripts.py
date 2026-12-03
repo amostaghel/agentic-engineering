@@ -1144,6 +1144,80 @@ class PerformanceTests(unittest.TestCase):
         self.assertEqual(run("validate_model.py", path).returncode, 0)
 
 
+class QualityTests(unittest.TestCase):
+    def setup_repo(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(d, ignore_errors=True))
+        big = "export function huge(x) {\n" + "".join(f"  if (x === {i}) {{ console.log({i}); }}\n" for i in range(90)) + "  return x;\n}\n"
+        big += "".join(f"export const k{i} = {i};\n" for i in range(600))
+        files = {
+            "src/good.ts": "/** adds */\nexport function add(a, b) {\n  return a + b;\n}\n",
+            "src/good.test.ts": "import { add } from './good';\ntest('add', () => add(1, 2));\n",
+            "lib/bad.ts": big,
+        }
+        for rel, text in files.items():
+            full = os.path.join(d, rel)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "w", encoding="utf-8") as f:
+                f.write(text)
+        ev = [{"file": "src/good.ts", "line": 1}]
+        comp = lambda i, g: {"id": i, "type": "component", "parent": "web", "name": i, "technology": "ts", "description": "d", "status": "observed", "evidence": ev, "files": [g]}
+        model = {"version": "1", "name": "T", "elements": [
+            {"id": "sys", "type": "system", "name": "T", "description": "d", "status": "observed", "evidence": ev},
+            {"id": "web", "type": "container", "parent": "sys", "name": "Web", "technology": "x", "description": "d", "status": "observed", "evidence": ev},
+            comp("c_good", "src/**"), comp("c_bad", "lib/**")],
+            "relationships": [],
+            "findings": [{"id": "s1", "kind": "sec_secret", "severity": "high", "score": 1, "elements": [], "summary": "key", "evidence": [{"file": "lib/bad.ts", "line": 1}]}]}
+        path = os.path.join(d, "m.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(model, f)
+        self.assertEqual(run("generate_code_level.py", path, "--root", d).returncode, 0)
+        r = run("find_quality.py", path, "--root", d)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(path, encoding="utf-8") as f:
+            return d, path, json.load(f)
+
+    def comp(self, m, i):
+        return next(e for e in m["elements"] if e["id"] == i)
+
+    def test_long_functions_and_huge_files(self):
+        d, path, m = self.setup_repo()
+        lf = next(f for f in m["findings"] if f["kind"] == "quality_long_function")
+        self.assertEqual({(e["file"], e["line"]) for e in lf["examples"]}, {("lib/bad.ts", 1)})
+        self.assertIn("lines", lf["examples"][0]["detail"])
+        hf = next(f for f in m["findings"] if f["kind"] == "quality_huge_file")
+        self.assertEqual({e["file"] for e in hf["examples"]}, {"lib/bad.ts"})
+
+    def test_untested_components(self):
+        d, path, m = self.setup_repo()
+        uf = next(f for f in m["findings"] if f["kind"] == "quality_untested")
+        self.assertEqual(uf["elements"], ["c_bad"])   # c_good has good.test.ts importing it
+
+    def test_scores_grades_and_reasons(self):
+        d, path, m = self.setup_repo()
+        g, b = self.comp(m, "c_good")["quality"], self.comp(m, "c_bad")["quality"]
+        self.assertGreaterEqual(g["score"], 90)
+        self.assertEqual(g["grade"], "A")
+        self.assertLess(b["score"], 60)
+        self.assertIn(b["grade"], ("D", "F"))
+        self.assertTrue(any("long function" in r for r in b["reasons"]))
+        self.assertTrue(any("security" in r for r in b["reasons"]))
+        low = next(f for f in m["findings"] if f["kind"] == "quality_low_score")
+        self.assertEqual(low["elements"], ["c_bad"])
+        self.assertEqual(m["quality"]["components"], 2)
+
+    def test_rerun_replaces_and_model_stays_valid(self):
+        d, path, m = self.setup_repo()
+        n = len([f for f in m["findings"] if f["kind"].startswith("quality_")])
+        self.assertGreater(n, 0)
+        self.assertEqual(run("find_quality.py", path, "--root", d).returncode, 0)
+        with open(path, encoding="utf-8") as f:
+            m2 = json.load(f)
+        self.assertEqual(len([f for f in m2["findings"] if f["kind"].startswith("quality_")]), n)
+        self.assertEqual(len({f["id"] for f in m2["findings"]}), len(m2["findings"]))
+        self.assertEqual(run("validate_model.py", path).returncode, 0)
+
+
 class ExportTests(unittest.TestCase):
     def test_mermaid(self):
         with tempfile.TemporaryDirectory() as d:
