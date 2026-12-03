@@ -64,6 +64,41 @@ def matcher(globs):
     return lambda rel: any(r.match(rel) for r in rxs) or any(rel.startswith(d) for d in dirs)
 
 
+CONFIG_EXT = {".json", ".yml", ".yaml", ".toml", ".ini", ".cfg", ".conf", ".env", ".md", ".txt", ".lock", ".csv", ".xml"}
+CONFIG_NAME = re.compile(r"(^|/)(\.eslintrc[^/]*|\.prettierrc[^/]*|dockerfile[^/]*|makefile|[^/]*\.config\.(js|ts|cjs|mjs)|jest\.setup\.[a-z]+|vitest\.setup\.[a-z]+|conftest\.py|pytest\.ini|setup\.cfg)$", re.I)
+
+
+def file_kind(rel):
+    ext = os.path.splitext(rel)[1].lower()
+    if ext == ".sql":
+        return "sql"
+    if sc.TEST_RE.search(rel):
+        return "tests"
+    if ext in CONFIG_EXT or CONFIG_NAME.search(rel):
+        return "config"
+    return "code"
+
+
+def all_repo_files(root):
+    out = []
+    for d, dirs, fs in os.walk(root):
+        dirs[:] = sorted(x for x in dirs if x not in sc.SKIP_DIRS and not x.startswith("."))
+        out += [os.path.relpath(os.path.join(d, f), root).replace(os.sep, "/") for f in sorted(fs)]
+    return out
+
+
+def thin_kind(files):
+    """'tests' / 'sql' / 'config' when every file in a component is that kind of thing, else None."""
+    kinds = {file_kind(f) for f in files}
+    if not kinds or "code" in kinds:
+        return None
+    if "tests" in kinds:
+        return "tests"
+    if "sql" in kinds:
+        return "sql"
+    return "config"
+
+
 def slug(text, n=36):
     s = re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
     return (s or "x")[:n].strip("_") or "x"
@@ -149,6 +184,22 @@ def main():
         for ev in c.get("evidence") or []:
             if ev.get("line") == 1 and (c["id"], ev.get("file")) in first_line:
                 ev["line"] = first_line[(c["id"], ev["file"])]
+
+    # tag components that are only tests, SQL or config: a thin code level is normal for them (the validator skips them)
+    everything = all_repo_files(root)
+    for c in comps:
+        c["tags"] = [t for t in (c.get("tags") or []) if not t.startswith("kind:")]
+        if c.get("files"):
+            inc, exc = matcher(c["files"]), matcher(c.get("files_exclude"))
+            mine = [f for f in everything if inc(f) and not exc(f)]
+        else:
+            ev = (c.get("evidence") or [{}])[0].get("file", "").strip("/")
+            mine = [f for f in everything if ev and (f == ev or f.startswith(ev + "/"))] if ev and os.path.isdir(os.path.join(root, ev)) else []
+        k = thin_kind(mine)
+        if k:
+            c["tags"].append("kind:" + k)
+        if not c["tags"]:
+            c.pop("tags")
 
     unassigned = [f for f in universe if f not in owner]
     by_dir = {}

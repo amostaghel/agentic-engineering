@@ -1421,6 +1421,83 @@ class AnalysisStampTests(unittest.TestCase):
             self.assertIn(needle, html)
 
 
+class NaturallyThinTests(unittest.TestCase):
+    FILES = {
+        "src/app.ts": "export function app() {}\n",
+        "tests/a.test.ts": "test('a', () => {});\n",
+        "tests/b.spec.ts": "test('b', () => {});\n",
+        "vitest.config.ts": "export default {};\n",
+        "db/001.sql": "create table t (id int);\n",
+        "db/README.md": "# db\n",
+        "settings/app.json": "{}\n",
+        "settings/app.yml": "a: 1\n",
+        "mixed/a.test.ts": "test('m', () => {});\n",
+        "mixed/real.ts": "export function real() {}\n",
+    }
+
+    def setup_repo(self, extra=()):
+        d = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(d, ignore_errors=True))
+        for rel, text in self.FILES.items():
+            full = os.path.join(d, rel)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "w", encoding="utf-8") as f:
+                f.write(text)
+        ev = [{"file": "src/app.ts", "line": 1}]
+        comp = lambda i, g, **kw: dict({"id": i, "type": "component", "parent": "web", "name": i, "technology": "ts", "description": "d", "status": "observed", "evidence": ev, "files": g}, **kw)
+        model = {"version": "1", "name": "T", "elements": [
+            {"id": "sys", "type": "system", "name": "T", "description": "d", "status": "observed", "evidence": ev},
+            {"id": "web", "type": "container", "parent": "sys", "name": "Web", "technology": "x", "description": "d", "status": "observed", "evidence": ev},
+            comp("code", ["src/**"]), comp("tests", ["tests/**", "vitest.config.ts"]), comp("sql", ["db/**"]), comp("cfg", ["settings/**"]),
+            comp("mixed", ["mixed/**"], tags=["keep-me"]), comp("nofiles", None, evidence=[{"file": "tests", "line": 1}])] + list(extra),
+            "relationships": []}
+        model["elements"][-1].pop("files")
+        path = os.path.join(d, "m.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(model, f)
+        r = run("generate_code_level.py", path, "--root", d)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(path, encoding="utf-8") as f:
+            return d, path, json.load(f)
+
+    def tags(self, m, i):
+        return next(e for e in m["elements"] if e["id"] == i).get("tags") or []
+
+    def test_components_made_only_of_tests_sql_or_config_are_tagged(self):
+        d, path, m = self.setup_repo()
+        self.assertIn("kind:tests", self.tags(m, "tests"))     # tests plus a vitest config
+        self.assertIn("kind:sql", self.tags(m, "sql"))          # .sql plus a README
+        self.assertIn("kind:config", self.tags(m, "cfg"))
+        self.assertIn("kind:tests", self.tags(m, "nofiles"))   # no globs: falls back to the folder its evidence cites
+        for i in ("code", "mixed"):
+            self.assertFalse([t for t in self.tags(m, i) if t.startswith("kind:")], i)   # real code in them
+        self.assertIn("keep-me", self.tags(m, "mixed"))        # hand-written tags survive
+
+    def test_tag_is_dropped_when_a_component_gains_real_code(self):
+        d, path, m = self.setup_repo()
+        os.makedirs(os.path.join(d, "lib"))
+        with open(os.path.join(d, "lib", "helper.ts"), "w", encoding="utf-8") as f:
+            f.write("export function helper() {}\n")
+        for e in m["elements"]:
+            if e["id"] == "tests":
+                e["files"].append("lib/helper.ts")   # real code joins the tests component
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(m, f)
+        self.assertEqual(run("generate_code_level.py", path, "--root", d).returncode, 0)
+        with open(path, encoding="utf-8") as f:
+            m = json.load(f)
+        self.assertNotIn("kind:tests", self.tags(m, "tests"))   # a non-test source file now lives there
+
+    def test_validator_skips_thin_and_orphan_warnings_for_them(self):
+        d, path, m = self.setup_repo()
+        _, warnings = validate_model.validate(m)
+        text = "\n".join(w for w in warnings if "orphan" in w or "thin code" in w)
+        for i in ("tests", "sql", "cfg"):
+            self.assertNotIn(f"'{i}'", text, text)
+        self.assertIn("'code'", text)    # real code components still warn
+        self.assertIn("'mixed'", text)
+
+
 class ExportTests(unittest.TestCase):
     def test_mermaid(self):
         with tempfile.TemporaryDirectory() as d:

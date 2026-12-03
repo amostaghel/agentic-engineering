@@ -119,7 +119,7 @@ def validate(model):
         seen.add(key)
 
     for eid, el in elements.items():
-        if el.get("type") in ("person", "system", "container", "component") and eid not in touched and "db-generated" not in (el.get("tags") or []):   # unused tables are reported by db_unused_table
+        if el.get("type") in ("person", "system", "container", "component") and eid not in touched and "db-generated" not in (el.get("tags") or []) and not any(t.startswith("kind:") for t in (el.get("tags") or [])):   # unused tables are reported by db_unused_table; tests/SQL/config components are standalone by nature
             children_touched = any(c.get("parent") == eid and cid in touched for cid, c in elements.items())
             if not children_touched:
                 warnings.append(f"element '{eid}': not connected to anything (orphan)")
@@ -131,7 +131,7 @@ def validate(model):
         for cid, c in elements.items():
             if c.get("type") == "component":
                 n = sum(1 for k in elements.values() if k.get("parent") == cid and k.get("type") == "code")
-                if n < 3 and "db-generated" not in (c.get("tags") or []):
+                if n < 3 and "db-generated" not in (c.get("tags") or []) and not any(t.startswith("kind:") for t in (c.get("tags") or [])):
                     warnings.append(f"component '{cid}': thin code level ({n} code element{'s' if n != 1 else ''}); run scan_symbols.py on its files and cover the exported functions/classes/routes")
     systems = [e for e in elements.values() if e.get("type") == "system" and not e.get("external")]
     if not systems:
