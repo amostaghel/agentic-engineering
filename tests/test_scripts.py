@@ -843,7 +843,7 @@ class DependencyTests(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as f:
             json.dump({"version": "1", "name": "T", "elements": [{"id": "sys", "type": "system", "name": "T", "description": "d", "status": "observed", "evidence": [{"file": "svc/requirements.txt", "line": 1}]}], "relationships": []}, f)
         script = os.path.join(SCRIPTS, "find_deps.py")
-        code = f"import sys, runpy; getattr(sys, "stdlib_module_names", None) is None or delattr(sys, "stdlib_module_names"); sys.argv = [{script!r}, {path!r}, '--root', {d!r}]; runpy.run_path({script!r}, run_name='__main__')"
+        code = f"import sys, runpy; hasattr(sys, 'stdlib_module_names') and delattr(sys, 'stdlib_module_names'); sys.argv = [{script!r}, {path!r}, '--root', {d!r}]; runpy.run_path({script!r}, run_name='__main__')"
         r = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr[-400:])
         with open(path, encoding="utf-8") as f:
