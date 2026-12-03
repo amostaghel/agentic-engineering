@@ -254,6 +254,7 @@ def main():
         verdict = "bodies match" if st >= a.min_score else "bodies partly similar" if st >= 0.5 else "different bodies"
         return {"verdict": verdict, "structure": round(st, 2), "identifiers": round(idn, 2)}
 
+    mirrors = []
     groups = defaultdict(list)
     for s in fns:
         w = [stem(x) for x in words(s["short"])]
@@ -275,9 +276,24 @@ def main():
         cmp_ = [compare_bodies(ss[i], ss[j]) for i in range(len(ss)) for j in range(i + 1, len(ss))]
         rank = {"bodies match": 0, "bodies partly similar": 1, "different bodies": 2, "too small to compare": 3}
         bodies = min(cmp_, key=lambda c: rank[c["verdict"]])
+        langs = {sc.EXTS.get(os.path.splitext(x["file"])[1].lower()) for x in ss}
+        if variant == "spelling" and {"py", "js"} <= langs:   # token comparison cannot match across languages, so these are never "copies"
+            mirrors.append((ss, ids))   # a client function mirroring an API function (getUser / get_user): expected, shown as one finding
+            continue
         findings.append({"kind": "similar_name", "variant": variant, "score": bodies["structure"] or 0.0, "elements": ids, "bodies": bodies,
                          "summary": {"reordered": "Same words in a different order: ", "spelling": "Same name spelled two ways: ", "plural": "Singular and plural versions: ", "inverse": "Look like inverse conversions: "}[variant] + ", ".join(sorted({name_of[i] for i in ids})) + f" ({bodies['verdict']}" + (f", {round(bodies['structure'] * 100)}% same structure" if bodies["structure"] is not None else "") + ").",
                          "evidence": [ev(x) for x in ss]})
+
+    if mirrors:
+        ids = sorted({i for _, i_ in mirrors for i in i_})
+        names = sorted({min(x["short"] for x in ss if x["short"][:1].islower() and "_" not in x["short"]) if any("_" not in x["short"] for x in ss) else ss[0]["short"] for ss, _ in mirrors})
+        findings.append({"kind": "similar_name", "variant": "mirror", "score": 0.0, "elements": ids,
+                         "bodies": {"verdict": "different bodies", "structure": None, "identifiers": None},
+                         "summary": f"{len(mirrors)} functions exist twice under the same name, camelCase in JS/TS and snake_case in Python, with different bodies "
+                                    f"(usually a client mirroring an API, so expected): " + ", ".join(names[:8]) + (f", and {len(names) - 8} more" if len(names) > 8 else "") + ".",
+                         "examples": [{"file": ss[0]["file"], "line": ss[0]["line"], "detail": " / ".join(sorted({x["short"] for x in ss}))} for ss, _ in mirrors[:60]],
+                         "evidence": [ev(x) for ss, _ in mirrors[:5] for x in ss[:2]][:10],
+                         "note": "Check that the two sides still agree on names and parameters. Not copied code: the bodies differ."})
 
     # ---- multiple mechanisms per concern ----
     comp_of_file = {}

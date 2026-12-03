@@ -533,6 +533,26 @@ class OverlapNoiseAndCopiesTests(unittest.TestCase):
                                ("toClause()", "toClauses()"): "plural",
                                ("getColorFromPosition()", "getPositionFromColor()"): "inverse"})
 
+    def test_client_mirrors_of_api_functions_are_one_finding(self):
+        same = "  const out = [];\n  for (const x of items) {\n    if (x.ok) { out.push(x.id * 2); }\n  }\n  return out.sort();\n"
+        py_same = "    out = []\n    for x in items:\n        if x.ok:\n            out.append(x.id * 2)\n    return sorted(out)\n"
+        files = {
+            "web/api.ts": "export function getUser(id) { return fetch('/u/' + id); }\nexport function listUsers() { return fetch('/u'); }\nexport function makeThing(items) {\n" + same + "}\n",
+            "server/users.py": "def get_user(id):\n    return db.get(id)\n\n\ndef list_users():\n    return db.all()\n\n\ndef make_thing(items):\n" + py_same + "\n\ndef load_session(a):\n    return a\n\n\ndef loadSession(a):\n    return a + 1\n",
+        }
+        m, names = self.build(files, {"web": "web/**", "srv": "server/**"})
+        sims = [f for f in m["findings"] if f["kind"] == "similar_name"]
+        mirror = [f for f in sims if f["variant"] == "mirror"]
+        self.assertEqual(len(mirror), 1)
+        got = {names[i] for i in mirror[0]["elements"]}
+        self.assertEqual(got, {"getUser()", "get_user()", "listUsers()", "list_users()", "makeThing()", "make_thing()"})   # the client mirrors the API (bodies in two languages never compare as copies)
+        self.assertIn("3 functions", mirror[0]["summary"])
+        self.assertEqual(len(mirror[0]["examples"]), 3)
+        rest = {tuple(sorted(names[i] for i in f["elements"])): f["variant"] for f in sims if f["variant"] != "mirror"}
+        self.assertIn(("loadSession()", "load_session()"), rest)     # same language: still its own finding
+        self.assertEqual(rest[("loadSession()", "load_session()")], "spelling")
+        self.assertNotIn(("makeThing()", "make_thing()"), rest)
+
     def test_name_pairs_say_whether_their_bodies_match(self):
         same = "  const out = [];\n  for (const x of items) {\n    if (x.ok) { out.push(x.id * 2); }\n  }\n  return out.sort();\n"
         other = "  const m = new Map();\n  items.forEach((v, i) => m.set(v.key, i));\n  while (m.size > 9) { m.delete(m.keys().next().value); }\n  return JSON.stringify([...m]);\n"
