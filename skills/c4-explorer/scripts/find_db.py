@@ -31,6 +31,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import console  # noqa: E402,F401
 from stamp import stamp  # noqa: E402
 import scan_symbols as sc  # noqa: E402
+import alembic_ops  # noqa: E402
 from find_calls import Finder  # noqa: E402
 
 IDENT = r'((?:"[^"]+"|[\w$]+)(?:\.(?:"[^"]+"|[\w$]+))?)'
@@ -321,7 +322,14 @@ def read_schema(root, sql_dir):
                 schema.apply(stmt, rel, line)
             except Exception as err:  # one odd statement must not hide the rest of the schema
                 print(f"WARN {rel}:{line}: could not read statement ({err.__class__.__name__})", file=sys.stderr)
-    return schema, len(ordered)
+    migrations = alembic_ops.statements(root, base)   # Python (Alembic) migrations: replayed after any .sql files
+    for rel, stmt, line in migrations:
+        try:
+            schema.apply(stmt, rel, line)
+        except Exception as err:
+            print(f"WARN {rel}:{line}: could not read migration step ({err.__class__.__name__})", file=sys.stderr)
+    schema.from_sql = bool(ordered)   # only SQL history can say anything about row-level security
+    return schema, len(ordered) + len({rel for rel, _, _ in migrations})
 
 
 def main():
@@ -471,7 +479,8 @@ def main():
         F.append({"kind": kind, "score": 1.0, "summary": summary, "elements": elements, "evidence": evidence, **extra})
 
     real = [(k, t) for k, t in schema.tables.items() if t["kind"] == "table" and t["sn"][0] not in SYSTEM_SCHEMAS]
-    off = [(k, t) for k, t in real if not t["rls"]]
+    pg_security = getattr(schema, "from_sql", True) or any(t["rls"] or t["policies"] for _, t in real)   # Alembic alone says nothing about RLS
+    off = [(k, t) for k, t in real if not t["rls"]] if pg_security else []
     if off:
         add("db_rls_missing", f"{len(off)} table{'s have' if len(off) != 1 else ' has'} row-level security off: " + ", ".join(shown(t["sn"]) for _, t in off[:12]) + (" ..." if len(off) > 12 else ""),
             [tid[k] for k, _ in off], [{"file": t["file"], "line": t["line"]} for _, t in off[:10]],
@@ -528,7 +537,7 @@ def main():
         json.dump(model, fh, indent=2, ensure_ascii=False)
         fh.write("\n")
     ncols = sum(len(t["cols"]) for t in schema.tables.values())
-    print(f"{len(schema.tables)} tables/views ({ncols} columns), {len(schema.functions)} functions from {n_files} .sql files")
+    print(f"{len(schema.tables)} tables/views ({ncols} columns), {len(schema.functions)} functions from {n_files} migration file{"s" if n_files != 1 else ""}")
     print(f"{sum(1 for r in rels if 'foreign' in r['technology'])} foreign keys, {len(usage)} code-to-database relationships, {len(F)} findings")
     for f in F:
         print(f"  [{f['kind']}] {f['summary']}")

@@ -33,7 +33,7 @@ If `python3` is not found on your machine, tell Claude which command runs Python
 | Section | What it looks for |
 |---|---|
 | Duplicates & mechanisms | copied files and folders, near-duplicate functions, similar names, several ways of doing the same job (for example three auth systems) |
-| Database | tables, columns and policies replayed from SQL migrations: row-level security off, open policies, tables the code uses that no migration creates, tables nothing uses |
+| Database | tables, columns and policies replayed from SQL migrations or Alembic (Python) migrations: row-level security off, open policies, tables the code uses that no migration creates, tables nothing uses |
 | Dependencies | declared but never imported, imported but not declared, two libraries for one job, version drift |
 | Circular | files that import each other in a loop, components that call each other in a loop |
 | History | most-changed files, files patched again and again (from git) |
@@ -66,6 +66,6 @@ python3 -I skills/c4-explorer/scripts/build_viewer.py tests/fixtures/sample-mode
 
 Layout uses elkjs (layered, orthogonal edge routing), inlined into each `index.html` (~1.6 MB); `--no-elk` builds a small file with a simpler fallback layout. elkjs is EPL-2.0, see `THIRD_PARTY_NOTICES.md`.
 
-Known limits: Mermaid's C4 syntax is experimental upstream; code-level elements are skipped in the Structurizr export; edge labels sit near, not on, their arrows in dense views; every check is a scan for known patterns.
+Known limits: the database layer reads `.sql` files and Alembic migrations only (not Django or Rails migrations or ORM models), and it does not link application code to tables when queries go through an ORM; Mermaid's C4 syntax is experimental upstream; code-level elements are skipped in the Structurizr export; edge labels sit near, not on, their arrows in dense views; every check is a scan for known patterns.
 
 See `ATTRIBUTION.md` and `THIRD_PARTY_NOTICES.md` for the projects whose ideas informed the skill. MIT licensed.

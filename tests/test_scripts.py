@@ -1564,6 +1564,131 @@ class NaturallyThinTests(unittest.TestCase):
         self.assertIn("'mixed'", text)
 
 
+class AlembicDatabaseTests(unittest.TestCase):
+    # file names are chosen so that alphabetical order is WRONG; only the down_revision chain replays correctly
+    FILES = {
+        "migrations/versions/x_users.py": """revision = 'a1'
+down_revision = None
+import sqlalchemy as sa
+from alembic import op
+
+
+def upgrade():
+    op.create_table('user',
+    sa.Column('id', sa.Integer(), nullable=False),
+    sa.Column('username', sa.String(length=64), nullable=True),
+    sa.Column('email', sa.String(length=120), nullable=True),
+    sa.PrimaryKeyConstraint('id')
+    )
+    op.create_index(op.f('ix_user_email'), 'user', ['email'], unique=True)
+
+
+def downgrade():
+    op.drop_table('user')
+""",
+        "migrations/versions/y_posts.py": """revision = 'b2'
+down_revision = 'a1'
+import sqlalchemy as sa
+from alembic import op
+
+
+def upgrade():
+    op.create_table('post',
+    sa.Column('id', sa.Integer(), nullable=False),
+    sa.Column('body', sa.String(length=140), nullable=False),
+    sa.Column('user_id', sa.Integer(), nullable=False),
+    sa.Column('org_id', sa.Integer(), sa.ForeignKey('org.id')),
+    sa.ForeignKeyConstraint(['user_id'], ['user.id'], ),
+    sa.PrimaryKeyConstraint('id')
+    )
+    with op.batch_alter_table('post', schema=None) as batch_op:
+        batch_op.create_index(batch_op.f('ix_post_user_id'), ['user_id'], unique=False)
+    op.create_table('scratch', sa.Column('id', sa.Integer(), nullable=False), sa.PrimaryKeyConstraint('id'))
+    op.create_table('org', sa.Column('id', sa.Integer(), nullable=False), sa.PrimaryKeyConstraint('id'))
+
+
+def downgrade():
+    op.drop_table('post')
+""",
+        "migrations/versions/a_cols.py": """revision = 'c3'
+down_revision = 'b2'
+import sqlalchemy as sa
+from alembic import op
+
+
+def upgrade():
+    with op.batch_alter_table('user', schema=None) as batch_op:
+        batch_op.add_column(sa.Column('about_me', sa.String(length=140), nullable=True))
+        batch_op.drop_column('email')
+    op.add_column('post', sa.Column('language', sa.String(length=5), nullable=True))
+    op.drop_table('scratch')
+
+
+def downgrade():
+    op.drop_table('post')
+""",
+        "app/models.py": "def f():\n    return 1\n",
+    }
+
+    def setup_repo(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(d, ignore_errors=True))
+        for rel, text in self.FILES.items():
+            full = os.path.join(d, rel)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "w", encoding="utf-8") as f:
+                f.write(text)
+        ev = [{"file": "app/models.py", "line": 1}]
+        model = {"version": "1", "name": "T", "elements": [
+            {"id": "sys", "type": "system", "name": "T", "description": "d", "status": "observed", "evidence": ev},
+            {"id": "web", "type": "container", "parent": "sys", "name": "Web", "technology": "x", "description": "d", "status": "observed", "evidence": ev},
+            {"id": "pg", "type": "container", "parent": "sys", "name": "Database", "technology": "SQLite", "shape": "database", "description": "d", "status": "observed", "evidence": ev},
+            {"id": "c_app", "type": "component", "parent": "web", "name": "App", "technology": "py", "description": "d", "status": "observed", "evidence": ev, "files": ["app/**"]}],
+            "relationships": []}
+        path = os.path.join(d, "m.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(model, f)
+        r = run("find_db.py", path, "--root", d)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(path, encoding="utf-8") as f:
+            return d, path, json.load(f)
+
+    def test_python_migrations_are_replayed_in_revision_order(self):
+        d, path, m = self.setup_repo()
+        els = {e["id"]: e for e in m["elements"]}
+        tables = {e["name"] for e in m["elements"] if e["type"] == "component" and e.get("parent") == "pg"}
+        self.assertEqual(tables, {"user", "post", "org"})     # scratch was dropped; the downgrade() drops are ignored
+        cols = lambda t: {e["name"].split(" ")[0] for e in m["elements"] if e.get("parent") == next(i for i, x in els.items() if x["name"] == t and x.get("parent") == "pg") and "policy" not in e["name"]}
+        self.assertEqual(cols("user"), {"id", "username", "about_me"})   # email dropped, about_me added, in chain order
+        self.assertEqual(cols("post"), {"id", "body", "user_id", "org_id", "language"})
+        tbl = next(e for e in m["elements"] if e["name"] == "user" and e.get("parent") == "pg")
+        self.assertEqual(tbl["evidence"][0]["file"], "migrations/versions/x_users.py")
+        self.assertGreater(tbl["evidence"][0]["line"], 1)                 # the create_table call, not the top of the file
+
+    def test_postgres_security_findings_are_not_raised_for_python_migrations(self):
+        d, path, m = self.setup_repo()
+        self.assertEqual([f["kind"] for f in m["findings"] if f["kind"].startswith("db_rls")], [])   # row-level security is a Postgres feature; Alembic alone says nothing about it
+
+    def test_foreign_keys_and_indexes_come_through(self):
+        d, path, m = self.setup_repo()
+        name = {e["id"]: e["name"] for e in m["elements"]}
+        fks = {(name[r["from"]], name[r["to"]]) for r in m["relationships"] if "foreign" in (r.get("technology") or "")}
+        self.assertEqual(fks, {("post", "user"), ("post", "org")})      # constraint form and inline sa.ForeignKey
+        self.assertEqual(run("find_performance.py", path, "--root", d).returncode, 0)
+        with open(path, encoding="utf-8") as f:
+            m2 = json.load(f)
+        f = next(f for f in m2["findings"] if f["kind"] == "perf_missing_fk_index")
+        self.assertEqual({e["detail"] for e in f["examples"]}, {"post.org_id"})   # user_id has ix_post_user_id; org_id has none
+
+    def test_rerun_and_validation(self):
+        d, path, m = self.setup_repo()
+        n = len(m["elements"])
+        self.assertEqual(run("find_db.py", path, "--root", d).returncode, 0)
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual(len(json.load(f)["elements"]), n)
+        self.assertEqual(run("validate_model.py", path).returncode, 0)
+
+
 class ExportTests(unittest.TestCase):
     def test_mermaid(self):
         with tempfile.TemporaryDirectory() as d:
