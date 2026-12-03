@@ -784,6 +784,64 @@ class DependencyTests(unittest.TestCase):
         self.assertEqual(run("validate_model.py", path).returncode, 0)
 
 
+class CycleTests(unittest.TestCase):
+    FILES = {
+        "src/a.ts": "import { fb } from './b';\nexport function fa() {\n  return fb();\n}\n",
+        "src/b.ts": "import { fc } from './c';\nexport function fb() {\n  return fc();\n}\n",
+        "src/c.ts": "import { fa } from './a';\nexport function fc() {\n  return fa();\n}\n",
+        "src/d.ts": "import { fa } from './a';\nexport function fd() {\n  return fa();\n}\n",
+        "src/t1.ts": "import type { T2 } from './t2';\nexport function t1(x: T2) {\n  return x;\n}\n",
+        "src/t2.ts": "import { t1 } from './t1';\nexport type T2 = number;\nexport function t2() {\n  return t1(1);\n}\n",
+        "py/p1.py": "from .p2 import g\n\n\ndef f():\n    return g()\n",
+        "py/p2.py": "from .p1 import f\n\n\ndef g():\n    return f()\n",
+    }
+
+    def setup_repo(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(d, ignore_errors=True))
+        for rel, text in self.FILES.items():
+            full = os.path.join(d, rel)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "w", encoding="utf-8") as f:
+                f.write(text)
+        ev = [{"file": "src/a.ts", "line": 2}]
+        comp = lambda i, files: {"id": i, "type": "component", "parent": "web", "name": i, "technology": "ts", "description": "d", "status": "observed", "evidence": ev, "files": files}
+        model = {"version": "1", "name": "T", "elements": [
+            {"id": "sys", "type": "system", "name": "T", "description": "d", "status": "observed", "evidence": ev},
+            {"id": "web", "type": "container", "parent": "sys", "name": "Web", "technology": "x", "description": "d", "status": "observed", "evidence": ev},
+            comp("cx", ["src/a.ts", "src/d.ts"]), comp("cy", ["src/b.ts"]), comp("cz", ["src/c.ts"]), comp("cp", ["py/**"])], "relationships": []}
+        path = os.path.join(d, "m.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(model, f)
+        for script in ("generate_code_level.py", "find_calls.py", "find_cycles.py"):
+            r = run(script, path, "--root", d)
+            self.assertEqual(r.returncode, 0, script + r.stderr)
+        with open(path, encoding="utf-8") as f:
+            return d, path, json.load(f)
+
+    def test_import_cycles_between_files(self):
+        d, path, m = self.setup_repo()
+        cyc = sorted(sorted(f["files"]) for f in m["findings"] if f["kind"] == "cycle_files")
+        self.assertEqual(cyc, [["py/p1.py", "py/p2.py"], ["src/a.ts", "src/b.ts", "src/c.ts"]])   # d.ts only imports the cycle; t1/t2 loop only through `import type`
+        f = next(f for f in m["findings"] if f["kind"] == "cycle_files" and "src/a.ts" in f["files"])
+        self.assertRegex(f["summary"], r"src/\w\.ts → src/\w\.ts → src/\w\.ts → src/\w\.ts")   # a concrete loop to follow
+        self.assertTrue(all(e["line"] == 1 for e in f["evidence"]))                                 # the import lines
+
+    def test_cycles_between_components(self):
+        d, path, m = self.setup_repo()
+        comp = [f for f in m["findings"] if f["kind"] == "cycle_components"]
+        self.assertEqual([sorted(f["elements"]) for f in comp], [["cx", "cy", "cz"]])   # cp is one component: no cycle across components
+
+    def test_rerun_replaces_cycle_findings_and_model_stays_valid(self):
+        d, path, m = self.setup_repo()
+        n = len([f for f in m["findings"] if f["kind"].startswith("cycle_")])
+        self.assertEqual(run("find_cycles.py", path, "--root", d).returncode, 0)
+        with open(path, encoding="utf-8") as f:
+            m2 = json.load(f)
+        self.assertEqual(len([f for f in m2["findings"] if f["kind"].startswith("cycle_")]), n)
+        self.assertEqual(run("validate_model.py", path).returncode, 0)
+
+
 class ExportTests(unittest.TestCase):
     def test_mermaid(self):
         with tempfile.TemporaryDirectory() as d:
