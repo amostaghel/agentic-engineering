@@ -233,6 +233,26 @@ def main():
                                  "evidence": [{"file": fa, "line": 1}, {"file": fb, "line": 1}]})
 
     # ---- similar names ----
+    def body_tokens(sym):
+        _, slines, _ = fd.text(sym["file"])
+        return TOKEN.findall("\n".join(slines[sym["line"]:sym["end"]]))
+
+    def shingle_set(t, k):
+        return {hash(tuple(t[i:i + k])) for i in range(max(len(t) - k + 1, 0))}
+
+    def compare_bodies(x, y):
+        tx, ty = body_tokens(x), body_tokens(y)
+        if min(len(tx), len(ty)) < 12:
+            return {"verdict": "too small to compare", "structure": None, "identifiers": None}
+        k = 4 if min(len(tx), len(ty)) >= a.min_tokens else 3
+        def jac(p, q):
+            sp, sq = shingle_set(p, k), shingle_set(q, k)
+            return len(sp & sq) / max(len(sp | sq), 1)
+        st = jac(abstract(tx), abstract(ty))
+        idn = jac(tx, ty)
+        verdict = "bodies match" if st >= a.min_score else "bodies partly similar" if st >= 0.5 else "different bodies"
+        return {"verdict": verdict, "structure": round(st, 2), "identifiers": round(idn, 2)}
+
     groups = defaultdict(list)
     for s in fns:
         w = [stem(x) for x in words(s["short"])]
@@ -251,8 +271,11 @@ def main():
         else:
             variant = "reordered"    # same words, different order (todayUtc / utcToday)
         ids = sorted(x["id"] for x in ss)
-        findings.append({"kind": "similar_name", "variant": variant, "score": 1.0, "elements": ids,
-                         "summary": {"reordered": "Same words in a different order: ", "spelling": "Same name spelled two ways: ", "plural": "Singular and plural versions: ", "inverse": "Look like inverse conversions: "}[variant] + ", ".join(sorted({name_of[i] for i in ids})) + ".",
+        cmp_ = [compare_bodies(ss[i], ss[j]) for i in range(len(ss)) for j in range(i + 1, len(ss))]
+        rank = {"bodies match": 0, "bodies partly similar": 1, "different bodies": 2, "too small to compare": 3}
+        bodies = min(cmp_, key=lambda c: rank[c["verdict"]])
+        findings.append({"kind": "similar_name", "variant": variant, "score": bodies["structure"] or 0.0, "elements": ids, "bodies": bodies,
+                         "summary": {"reordered": "Same words in a different order: ", "spelling": "Same name spelled two ways: ", "plural": "Singular and plural versions: ", "inverse": "Look like inverse conversions: "}[variant] + ", ".join(sorted({name_of[i] for i in ids})) + f" ({bodies['verdict']}" + (f", {round(bodies['structure'] * 100)}% same structure" if bodies["structure"] is not None else "") + ").",
                          "evidence": [ev(x) for x in ss]})
 
     # ---- multiple mechanisms per concern ----
@@ -286,8 +309,8 @@ def main():
                              "mechanisms": ms, "evidence": [d["evidence"][0] for d in ms]})
 
     order = {"multiple_mechanisms": 0, "duplicate_file": 1, "duplicate": 2, "similar_name": 3}
-    vrank = {"reordered": 0, "spelling": 0, "plural": 1, "inverse": 1}
-    findings.sort(key=lambda f: (order[f["kind"]], vrank.get(f.get("variant"), 0), -f["score"], f["summary"]))
+    vrank = {"bodies match": 0, "bodies partly similar": 1, "different bodies": 2, "too small to compare": 3}
+    findings.sort(key=lambda f: (order[f["kind"]], vrank[f["bodies"]["verdict"]] if f["kind"] == "similar_name" else 0, -f["score"], f["summary"]))
     for i, f in enumerate(findings, 1):
         f["id"] = f"f{i}"
     model["findings"] = findings

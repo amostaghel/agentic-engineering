@@ -495,8 +495,23 @@ class OverlapNoiseAndCopiesTests(unittest.TestCase):
                                ("processLine()", "processLines()"): "plural",
                                ("toClause()", "toClauses()"): "plural",
                                ("getColorFromPosition()", "getPositionFromColor()"): "inverse"})
-        order = [f["variant"] for f in m["findings"] if f["kind"] == "similar_name"]
-        self.assertEqual(set(order[:2]), {"reordered", "spelling"})   # likelier-real ones come first
+
+    def test_name_pairs_say_whether_their_bodies_match(self):
+        same = "  const out = [];\n  for (const x of items) {\n    if (x.ok) { out.push(x.id * 2); }\n  }\n  return out.sort();\n"
+        other = "  const m = new Map();\n  items.forEach((v, i) => m.set(v.key, i));\n  while (m.size > 9) { m.delete(m.keys().next().value); }\n  return JSON.stringify([...m]);\n"
+        files = {"src/x.ts": "export function makeDoc(items) {\n" + same + "}\nexport function makeDocs(items) {\n" + same.replace("x", "row") + "}\n"
+                 "export function depthOf(items) {\n" + same + "}\nexport function depthsOf(items) {\n" + other + "}\n"
+                 "export function tinyLine(a) { return a; }\nexport function tinyLines(a) { return a; }\n"}
+        m, names = self.build(files, {"c": "src/**"})
+        got = {tuple(sorted(names[i] for i in f["elements"])): f["bodies"] for f in m["findings"] if f["kind"] == "similar_name"}
+        self.assertEqual(got[("makeDoc()", "makeDocs()")]["verdict"], "bodies match")
+        self.assertGreaterEqual(got[("makeDoc()", "makeDocs()")]["structure"], 0.85)
+        self.assertEqual(got[("depthOf()", "depthsOf()")]["verdict"], "different bodies")
+        self.assertEqual(got[("tinyLine()", "tinyLines()")]["verdict"], "too small to compare")
+        f = next(f for f in m["findings"] if f["kind"] == "similar_name" and "makeDoc()" in f["summary"])
+        self.assertIn("bodies match", f["summary"])
+        order = [f["bodies"]["verdict"] for f in m["findings"] if f["kind"] == "similar_name"]
+        self.assertEqual(order, sorted(order, key=["bodies match", "bodies partly similar", "different bodies", "too small to compare"].index))  # proof first
 
     BIG = "import { a } from './a';\nexport function {n}(rows) {\n  const out = [];\n  for (const r of rows) {\n    if (r.ok && r.size > {k}) {\n      out.push({ id: r.id, size: r.size * {k} });\n    }\n  }\n  return out.sort((x, y) => x.size - y.size);\n}\n"
 
