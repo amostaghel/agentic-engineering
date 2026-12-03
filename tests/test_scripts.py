@@ -554,6 +554,167 @@ class OverlapNoiseAndCopiesTests(unittest.TestCase):
         self.assertEqual([f["scope"] for f in fs], ["file"])
 
 
+class DatabaseLayerTests(unittest.TestCase):
+    FILES = {
+        "supabase/migrations/001_init.sql": """-- core tables
+create table public.orgs (
+  id uuid primary key,
+  name text not null
+);
+create table public.profiles (
+  id uuid primary key,
+  email text not null,
+  org_id uuid references public.orgs(id)
+);
+create table public.notes (
+  id uuid primary key,
+  owner uuid,
+  body text,
+  constraint notes_owner_fk foreign key (owner) references public.profiles(id)
+);
+create table public.secrets (id int);
+""",
+        "supabase/migrations/002_rls.sql": """alter table public.profiles enable row level security;
+create policy "read all" on public.profiles for select to anon using (true);
+alter table public.notes enable row level security;
+create policy "own notes" on public.notes for all to authenticated using (auth.uid() = owner);
+alter table public.notes add column title text;
+alter table public.notes drop column body;
+create function public.bump() returns trigger language plpgsql security definer as $$
+begin
+  new.title := 'x;y';  -- semicolon inside a dollar-quoted body
+  return new;
+end;
+$$;
+create policy "admin upd" on public.notes for update to authenticated using (public.safe_fn(1) = 1) with check (true);
+alter table public.legacy enable row level security;
+create policy "legacy read" on public.legacy for select to authenticated using (auth.uid() is not null);
+create policy "svc" on public.notes for all to service_role using (true);
+create trigger t_bump before insert on public.notes for each row execute function public.bump();
+create or replace function public.safe_fn(a int) returns int language sql security definer set search_path = public as $$ select a $$;
+""",
+        "supabase/migrations/003_cleanup.sql": "drop table if exists public.secrets;\n",
+        "src/api.ts": "export async function who(sb) {\n  return sb.from('auth.users').select();\n}\n"
+                      "export async function listNotes(sb) {\n  return sb.from('notes').select('*');\n}\n"
+                      "export async function saveProfile(sb, p) {\n  return sb.from('profiles').insert(p);\n}\n"
+                      "export async function bumpAll(sb) {\n  return sb.rpc('safe_fn', { a: 1 });\n}\n"
+                      "export async function ghost(sb) {\n  return sb.from('ghost').select();\n}\n"
+                      "export async function ghost2(sb) {\n  return sb.table('ghost').select();\n}\n",
+    }
+
+    def setup_repo(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(d, ignore_errors=True))
+        for rel, text in self.FILES.items():
+            full = os.path.join(d, rel)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "w", encoding="utf-8") as f:
+                f.write(text)
+        ev = [{"file": "src/api.ts", "line": 1}]
+        model = {"version": "1", "name": "T", "elements": [
+            {"id": "sys", "type": "system", "name": "T", "description": "d", "status": "observed", "evidence": ev},
+            {"id": "web", "type": "container", "parent": "sys", "name": "Web", "technology": "x", "description": "d", "status": "observed", "evidence": ev},
+            {"id": "pg", "type": "container", "parent": "sys", "name": "Database", "technology": "PostgreSQL", "shape": "database", "description": "d", "status": "observed", "evidence": ev},
+            {"id": "c_api", "type": "component", "parent": "web", "name": "Api", "technology": "ts", "description": "d", "status": "observed", "evidence": ev, "files": ["src/**"]}],
+            "relationships": []}
+        path = os.path.join(d, "m.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(model, f)
+        self.assertEqual(run("generate_code_level.py", path, "--root", d, "--scan", "src").returncode, 0)
+        r = run("find_db.py", path, "--root", d)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(path, encoding="utf-8") as f:
+            m = json.load(f)
+        return d, path, m
+
+    def test_tables_columns_policies_and_functions_become_elements(self):
+        d, path, m = self.setup_repo()
+        els = {e["id"]: e for e in m["elements"]}
+        tables = {e["name"] for e in m["elements"] if e["type"] == "component" and e.get("parent") == "pg"}
+        self.assertEqual(tables, {"orgs", "profiles", "notes", "Database functions"})   # secrets was dropped
+        kids = lambda t: {e["name"] for e in m["elements"] if e.get("parent") == next(i for i, x in els.items() if x["name"] == t)}
+        self.assertEqual({n.split(" ")[0] for n in kids("notes") if "policy" not in n and "trigger" not in n}, {"id", "owner", "title"})  # body dropped
+        self.assertIn("policy: own notes (ALL)", kids("notes"))
+        self.assertIn("trigger: t_bump", kids("notes"))
+        self.assertEqual(kids("Database functions"), {"bump()", "safe_fn()"})
+        self.assertTrue(all(e["evidence"][0]["file"].endswith(".sql") and e["evidence"][0]["line"] > 1 for e in m["elements"] if "db-generated" in (e.get("tags") or []) and e["type"] == "code"))
+
+    def test_foreign_keys_and_code_usage_become_relationships(self):
+        d, path, m = self.setup_repo()
+        id_of = {e["name"]: e["id"] for e in m["elements"]}
+        rels = {(next(e["name"] for e in m["elements"] if e["id"] == r["from"]), next(e["name"] for e in m["elements"] if e["id"] == r["to"])): r for r in m["relationships"] if r.get("generated") or r.get("db_generated")}
+        self.assertIn(("notes", "profiles"), rels)           # table-level FOREIGN KEY
+        self.assertIn(("profiles", "orgs"), rels)            # inline REFERENCES
+        self.assertEqual(rels[("listNotes()", "notes")]["description"], "Reads from notes")
+        self.assertEqual(rels[("saveProfile()", "profiles")]["description"], "Writes to profiles")
+        self.assertIn(("bumpAll()", "safe_fn()"), rels)      # .rpc() lands on the function element
+        self.assertNotIn(("ghost()", "ghost"), rels)
+
+    def findings(self, m, kind):
+        return [f for f in m["findings"] if f["kind"] == kind]
+
+    def names(self, m, f):
+        by = {e["id"]: e["name"] for e in m["elements"]}
+        return sorted(by[i] for i in f["elements"])
+
+    def test_security_and_drift_findings(self):
+        d, path, m = self.setup_repo()
+        self.assertEqual(self.names(m, self.findings(m, "db_rls_missing")[0]), ["orgs"])
+        op = self.findings(m, "db_policy_open")
+        self.assertEqual(len(op), 1)
+        self.assertEqual(op[0]["scope"], "anyone")   # "admin upd" (restricted USING) and the service_role policy are not open
+        self.assertIn("read all", op[0]["summary"])
+        self.assertEqual(self.names(m, self.findings(m, "db_definer_no_search_path")[0]), ["bump()"])
+        miss = self.findings(m, "db_missing_object")[0]
+        self.assertIn("ghost", miss["summary"])
+        self.assertEqual(miss["evidence"][0]["file"], "src/api.ts")
+        self.assertEqual(miss["summary"].count("ghost"), 1)        # reported once even if reached via two call styles
+        self.assertNotIn("auth.users", miss["summary"])            # system schemas are not ours to create
+        self.assertEqual(self.names(m, self.findings(m, "db_unused_table")[0]), ["orgs"])
+        nm = self.findings(m, "db_table_not_in_migrations")[0]
+        self.assertIn("legacy", nm["summary"])
+        self.assertNotIn("ghost", nm["summary"])                   # never altered or secured by a migration
+        self.assertEqual(nm["evidence"][0]["file"], "supabase/migrations/002_rls.sql")
+
+    def test_rerun_is_idempotent_and_overlaps_keeps_db_findings(self):
+        d, path, m = self.setup_repo()
+        n_el, n_rel, n_f = len(m["elements"]), len(m["relationships"]), len(m["findings"])
+        self.assertEqual(run("find_db.py", path, "--root", d).returncode, 0)
+        self.assertEqual(run("find_overlaps.py", path, "--root", d).returncode, 0)
+        with open(path, encoding="utf-8") as f:
+            m2 = json.load(f)
+        self.assertEqual((len(m2["elements"]), len(m2["relationships"])), (n_el, n_rel))
+        self.assertEqual(len([f for f in m2["findings"] if f["kind"].startswith("db_")]), len([f for f in m["findings"] if f["kind"].startswith("db_")]))
+        self.assertEqual(run("validate_model.py", path).returncode, 0)
+        self.assertEqual(len({f["id"] for f in m2["findings"]}), len(m2["findings"]))   # ids stay unique
+
+    def test_picks_the_postgres_container_not_one_that_merely_mentions_supabase(self):
+        d, path, m = self.setup_repo()
+        ev = [{"file": "src/api.ts", "line": 1}]
+        m["elements"] = [e for e in m["elements"] if "db-generated" not in (e.get("tags") or [])]
+        for e in m["elements"]:
+            if e["id"] == "pg":
+                e.pop("shape", None)
+                e["technology"] = "PostgreSQL"
+        m["elements"].insert(2, {"id": "edge", "type": "container", "parent": "sys", "name": "Edge", "technology": "Deno / Supabase Edge Functions", "description": "d", "status": "observed", "evidence": ev})
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(m, f)
+        self.assertEqual(run("find_db.py", path, "--root", d).returncode, 0)
+        with open(path, encoding="utf-8") as f:
+            m2 = json.load(f)
+        parents = {e["parent"] for e in m2["elements"] if "db-generated" in (e.get("tags") or []) and e["type"] == "component"}
+        self.assertEqual(parents, {"pg"})
+
+    def test_no_database_container_is_a_clear_error(self):
+        d, path, m = self.setup_repo()
+        m["elements"] = [e for e in m["elements"] if e.get("parent") != "pg" and e["id"] != "pg"]
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(m, f)
+        r = run("find_db.py", path, "--root", d)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("--container", r.stderr)
+
+
 class ExportTests(unittest.TestCase):
     def test_mermaid(self):
         with tempfile.TemporaryDirectory() as d:

@@ -642,7 +642,7 @@ function evLink(ev) {
   if (M.root) return `<a href="vscode://file/${encodeURI(M.root.replace(/\/$/, '') + '/' + ev.file)}${ev.line ? ':' + ev.line : ''}" title="Open in VS Code"><code>${esc(label)}</code></a>${ev.note ? ' — ' + esc(ev.note) : ''}`;
   return `<code>${esc(label)}</code>${ev.note ? ' — ' + esc(ev.note) : ''}`;
 }
-const KIND_LABEL = { multiple_mechanisms: 'Competing mechanisms', duplicate_file: 'Copied files and folders', duplicate: 'Near-duplicate code', similar_name: 'Similar names' };
+const KIND_LABEL = { db_rls_missing: 'Database: row-level security off', db_policy_open: 'Database: open policies', db_rls_no_policies: 'Database: RLS on, no policies', db_definer_no_search_path: 'Database: SECURITY DEFINER without search_path', db_table_not_in_migrations: 'Database: tables created outside migrations', db_missing_object: 'Database: used in code, not in migrations', db_unused_table: 'Database: tables no code references', multiple_mechanisms: 'Competing mechanisms', duplicate_file: 'Copied files and folders', duplicate: 'Near-duplicate code', similar_name: 'Similar names' };
 function renderFindings() {
   const p = document.getElementById('panel'), F = M.findings || [];
   let h = `<h2>Findings (${F.length})</h2><div class="kind">Leads to check, not verdicts</div><p style="color:var(--muted)">A duplicate may be deliberate; two mechanisms may be a migration in progress. Each lead says what was matched.</p>`;
@@ -654,7 +654,8 @@ function renderFindings() {
       h += `<li><b>${esc(f.concern ? f.concern + ': ' : '')}</b>${esc(f.summary)}`;
       if (f.mechanisms) h += '<ul>' + f.mechanisms.map(m => `<li>${esc(m.mechanism)} <span style="color:var(--muted)">(${m.files} file${m.files === 1 ? '' : 's'})</span><br>${(m.evidence || []).map(evLink).join('<br>')}</li>`).join('') + '</ul>';
       else if (!(f.elements || []).length) h += '<br>' + (f.evidence || []).map(evLink).join('<br>') + (f.files ? `<br><span style="color:var(--muted)">${f.files.length} file pairs, e.g. ${esc(f.files[0][0])} ↔ ${esc(f.files[0][1])}</span>` : '');
-      else h += '<br>' + (f.elements || []).filter(i => els.has(i)).map(i => `<a data-o="${esc(i)}">${esc(els.get(i).name)}</a>`).join(' · ') + (f.score && f.score < 1 ? ` <span style="color:var(--muted)">(${Math.round(f.score * 100)}% similar)</span>` : '');
+      else h += '<br>' + (f.elements || []).filter(i => els.has(i)).slice(0, 40).map(i => `<a data-o="${esc(i)}">${esc(els.get(i).name)}</a>`).join(' · ') + (f.score && f.score < 1 ? ` <span style="color:var(--muted)">(${Math.round(f.score * 100)}% similar)</span>` : '');
+      if (f.note) h += `<br><span style="color:var(--muted)">${esc(f.note)}</span>`;
       h += '</li>';
     });
     h += '</ul>';
@@ -692,7 +693,7 @@ function renderPanel() {
   h += '<h3>Evidence</h3>';
   h += e.evidence && e.evidence.length ? `<ul>${e.evidence.map(v => `<li>${evLink(v)}</li>`).join('')}</ul>` : '<p style="color:var(--muted)">None — marked as an assumption. Confirm before relying on it.</p>';
   const li2 = x => `<li><a data-o="${esc(x.other)}">${esc(els.get(x.other).name)}</a>${x.r.confidence === 'medium' ? ' <span style="color:var(--muted)">(likely)</span>' : ''}<br><span style="color:var(--muted)">${esc(els.get(x.other).evidence && els.get(x.other).evidence[0] ? els.get(x.other).evidence[0].file : '')}</span></li>`;
-  if (e.type === 'code' && rels.some(x => x.r.generated)) {
+  if (e.type === 'code' && rels.some(x => x.r.generated || x.r.db_generated)) {
     const out = rels.filter(x => x.dir === 'out'), inn = rels.filter(x => x.dir === 'in');
     h += `<h3>Calls (${out.length})</h3>` + (out.length ? '<ul>' + out.slice(0, 150).map(li2).join('') + '</ul>' : '<p style="color:var(--muted)">None found.</p>');
     h += `<h3>Called by (${inn.length})</h3>` + (inn.length ? '<ul>' + inn.slice(0, 150).map(li2).join('') + '</ul>' : '<p style="color:var(--muted)">No callers found.</p>');

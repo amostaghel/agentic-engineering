@@ -131,7 +131,7 @@ def validate(model):
         for cid, c in elements.items():
             if c.get("type") == "component":
                 n = sum(1 for k in elements.values() if k.get("parent") == cid and k.get("type") == "code")
-                if n < 3:
+                if n < 3 and "db-generated" not in (c.get("tags") or []):
                     warnings.append(f"component '{cid}': thin code level ({n} code element{'s' if n != 1 else ''}); run scan_symbols.py on its files and cover the exported functions/classes/routes")
     systems = [e for e in elements.values() if e.get("type") == "system" and not e.get("external")]
     if not systems:

@@ -92,7 +92,7 @@ class Finder:
     def build_symbols(self):
         scanned = {}
         for e in self.model["elements"]:
-            if e.get("type") != "code" or not e.get("evidence"):
+            if e.get("type") != "code" or not e.get("evidence") or "db-generated" in (e.get("tags") or []):
                 continue
             ev = e["evidence"][0]
             f, line = ev.get("file"), ev.get("line")

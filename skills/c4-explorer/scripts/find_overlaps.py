@@ -313,7 +313,7 @@ def main():
     findings.sort(key=lambda f: (order[f["kind"]], vrank[f["bodies"]["verdict"]] if f["kind"] == "similar_name" else 0, -f["score"], f["summary"]))
     for i, f in enumerate(findings, 1):
         f["id"] = f"f{i}"
-    model["findings"] = findings
+    model["findings"] = [f for f in model.get("findings", []) if f["kind"].startswith("db_")] + findings  # find_db.py owns the db_* ones
     out = a.out or a.model
     with open(out, "w", encoding="utf-8") as fh:
         json.dump(model, fh, indent=2, ensure_ascii=False)
