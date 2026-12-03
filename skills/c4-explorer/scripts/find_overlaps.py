@@ -29,6 +29,7 @@ import sys
 from collections import Counter, defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from stamp import stamp  # noqa: E402
 import scan_symbols as sc  # noqa: E402
 from find_calls import Finder  # noqa: E402
 
@@ -315,6 +316,7 @@ def main():
         f["id"] = f"f{i}"
     mine = {"multiple_mechanisms", "duplicate_file", "duplicate", "similar_name"}
     model["findings"] = [f for f in model.get("findings", []) if f["kind"] not in mine] + findings  # other layers (db_*, dep_*) keep theirs
+    stamp(model, "find_overlaps", root)
     out = a.out or a.model
     with open(out, "w", encoding="utf-8") as fh:
         json.dump(model, fh, indent=2, ensure_ascii=False)

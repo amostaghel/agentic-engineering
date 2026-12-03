@@ -57,6 +57,7 @@ footer i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-ri
 <header>
   <h1 id="title">C4 Explorer</h1>
   <nav id="crumbs" aria-label="Breadcrumb"></nav>
+  <span id="analysed" style="display:none;font-size:12px;color:var(--muted)"></span>
   <div class="tools">
     <div id="searchwrap"><input id="search" placeholder="Search elements  ( / )" autocomplete="off"><div id="results"></div></div>
     <label><input type="checkbox" id="fExt"> hide external</label>
@@ -616,6 +617,13 @@ const LEVEL_NAME = { null: 'System Context', system: 'Container view', container
 function renderChrome() {
   document.getElementById('title').textContent = M.name;
   document.title = `${M.name} · C4 Explorer`;
+  const an = M.analysis, ae = document.getElementById('analysed');
+  if (an && an.at) {
+    const when = new Date(an.at);
+    ae.textContent = `Analysed ${when.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}` + (an.commit ? ` · commit ${an.commit}${an.dirty ? ' + uncommitted changes' : ''}` : '');
+    ae.title = Object.entries(an.layers || {}).map(([k, v]) => `${k}: ${new Date(v.at).toLocaleString()}`).join('\n');
+    ae.style.display = '';
+  }
   const c = document.getElementById('crumbs'); c.innerHTML = '';
   const parts = cur.focus ? chain(cur.focus) : [];
   const add = (label, focus, last) => {

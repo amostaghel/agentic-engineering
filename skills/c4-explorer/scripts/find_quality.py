@@ -27,6 +27,7 @@ import sys
 from collections import defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from stamp import stamp  # noqa: E402
 import scan_symbols as sc  # noqa: E402
 from generate_code_level import matcher  # noqa: E402
 
@@ -163,6 +164,7 @@ def main():
     for s_ in scores.values():
         grades[grade(s_)] += 1
     model["quality"] = {"components": len(scores), "average": round(sum(scores.values()) / len(scores)) if scores else None, "grades": dict(sorted(grades.items()))}
+    stamp(model, "find_quality", root)
     out = a.out or a.model
     with open(out, "w", encoding="utf-8") as fh:
         json.dump(model, fh, indent=2, ensure_ascii=False)

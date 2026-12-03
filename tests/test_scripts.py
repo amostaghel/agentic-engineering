@@ -1335,11 +1335,90 @@ class PinEvidenceTests(unittest.TestCase):
         rel = {"from": "web", "to": "ext", "description": "Fetches pages from", "technology": "x", "status": "observed", "evidence": [{"file": "src/pages/Home.tsx", "line": 1}]}
         d, path, m = self.setup_repo([ext], [rel])
         self.assertEqual(m["relationships"][0]["evidence"][0]["line"], 5)
-        before = json.dumps(m, sort_keys=True)
+        strip = lambda x: json.dumps({k: v for k, v in x.items() if k != "analysis"}, sort_keys=True)   # the run-time stamp changes every run
+        before = strip(m)
         self.assertEqual(run("pin_evidence.py", path, "--root", d).returncode, 0)
         with open(path, encoding="utf-8") as f:
-            self.assertEqual(json.dumps(json.load(f), sort_keys=True), before)   # idempotent
+            self.assertEqual(strip(json.load(f)), before)   # idempotent
         self.assertEqual(run("validate_model.py", path).returncode, 0)
+
+
+class AnalysisStampTests(unittest.TestCase):
+    LAYERS = ["generate_code_level", "pin_evidence", "find_calls", "find_db", "find_overlaps", "find_deps", "find_cycles", "find_churn",
+              "find_security", "find_performance", "find_quality"]
+
+    def make(self, git):
+        d = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(d, ignore_errors=True))
+        os.makedirs(os.path.join(d, "src"))
+        with open(os.path.join(d, "src", "a.ts"), "w", encoding="utf-8") as f:
+            f.write("export function a() {\n  return 1;\n}\n")
+        os.makedirs(os.path.join(d, "migrations"))
+        with open(os.path.join(d, "migrations", "1.sql"), "w", encoding="utf-8") as f:
+            f.write("create table public.t (id uuid primary key);\n")
+        if git:
+            env = dict(os.environ, GIT_AUTHOR_NAME="A", GIT_COMMITTER_NAME="A", GIT_AUTHOR_EMAIL="a@x.io", GIT_COMMITTER_EMAIL="a@x.io")
+            for args in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "x"]):
+                subprocess.run(["git", "-C", d, *args], capture_output=True, env=env, check=True)
+        ev = [{"file": "src/a.ts", "line": 1}]
+        model = {"version": "1", "name": "T", "elements": [
+            {"id": "sys", "type": "system", "name": "T", "description": "d", "status": "observed", "evidence": ev},
+            {"id": "web", "type": "container", "parent": "sys", "name": "Web", "technology": "x", "description": "d", "status": "observed", "evidence": ev},
+            {"id": "db", "type": "container", "parent": "sys", "name": "DB", "technology": "PostgreSQL", "shape": "database", "description": "d", "status": "observed", "evidence": ev},
+            {"id": "c", "type": "component", "parent": "web", "name": "C", "technology": "ts", "description": "d", "status": "observed", "evidence": ev, "files": ["src/**"]}],
+            "relationships": []}
+        outside = tempfile.mkdtemp()   # the model lives outside the repo so it does not count as an uncommitted change
+        self.addCleanup(lambda: __import__("shutil").rmtree(outside, ignore_errors=True))
+        path = os.path.join(outside, "m.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(model, f)
+        return d, path
+
+    def load_model(self, path):
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_every_layer_stamps_when_it_ran(self):
+        d, path = self.make(git=True)
+        for layer in self.LAYERS:
+            r = run(layer + ".py", path, "--root", d)
+            self.assertEqual(r.returncode, 0, f"{layer}: {r.stderr}")
+            a = self.load_model(path)["analysis"]
+            at = a["layers"][layer]["at"]
+            self.assertRegex(at, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d")
+            self.assertTrue(at.endswith("Z") or "+" in at[10:] or "-" in at[10:], at)   # carries a UTC offset
+            self.assertEqual(a["at"], max(v["at"] for v in a["layers"].values()))
+        self.assertEqual(set(a["layers"]), set(self.LAYERS))
+
+    def test_records_the_commit_that_was_analysed(self):
+        d, path = self.make(git=True)
+        self.assertEqual(run("find_deps.py", path, "--root", d).returncode, 0)
+        a = self.load_model(path)["analysis"]
+        sha = subprocess.run(["git", "-C", d, "rev-parse", "--short=9", "HEAD"], capture_output=True, text=True).stdout.strip()
+        self.assertEqual(a["commit"], sha)
+        self.assertFalse(a["dirty"])
+        with open(os.path.join(d, "src", "b.ts"), "w", encoding="utf-8") as f:
+            f.write("export const b = 1;\n")
+        self.assertEqual(run("find_deps.py", path, "--root", d).returncode, 0)
+        self.assertTrue(self.load_model(path)["analysis"]["dirty"])   # uncommitted changes were part of what was analysed
+
+    def test_works_outside_git_and_updates_on_rerun(self):
+        d, path = self.make(git=False)
+        self.assertEqual(run("find_deps.py", path, "--root", d).returncode, 0)
+        a = self.load_model(path)["analysis"]
+        self.assertIsNone(a.get("commit"))
+        first = a["layers"]["find_deps"]["at"]
+        import time
+        time.sleep(1.1)
+        self.assertEqual(run("find_deps.py", path, "--root", d).returncode, 0)
+        self.assertGreater(self.load_model(path)["analysis"]["layers"]["find_deps"]["at"], first)
+        self.assertEqual(run("validate_model.py", path).returncode, 0)
+
+    def test_viewer_shows_when_the_analysis_ran(self):
+        with open(os.path.join(ROOT, "skills", "c4-explorer", "assets", "viewer.html"), encoding="utf-8") as f:
+            html = f.read()
+        for needle in ("M.analysis", 'id="analysed"', "toLocaleString"):
+            self.assertIn(needle, html)
 
 
 class ExportTests(unittest.TestCase):

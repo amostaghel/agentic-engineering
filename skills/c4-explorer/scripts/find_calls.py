@@ -29,6 +29,7 @@ import sys
 from collections import Counter
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from stamp import stamp  # noqa: E402
 import scan_symbols as sc  # noqa: E402
 
 CALLABLE = {"function", "method", "class"}
@@ -455,6 +456,7 @@ def main():
         print(f"  {n:4d}  {s['full']}  {s['file']}:{s['line']}")
     kinds = Counter(tags.values())
     print(f"\nunreferenced candidates: {kinds['unreferenced']} never referenced, {kinds['tests_only']} referenced only from tests")
+    stamp(model, "find_calls", root)
     out = a.out or a.model
     with open(out, "w", encoding="utf-8") as f:
         json.dump(model, f, indent=2, ensure_ascii=False)

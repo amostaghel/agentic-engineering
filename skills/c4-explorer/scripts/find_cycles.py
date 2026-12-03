@@ -21,6 +21,7 @@ import sys
 from collections import defaultdict, deque
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from stamp import stamp  # noqa: E402
 import scan_symbols as sc  # noqa: E402
 from find_calls import Finder, JS_IMPORT, JS_REQUIRE, JS_REEXPORT  # noqa: E402
 
@@ -181,6 +182,7 @@ def main():
     for i, f in enumerate(findings, 1):
         f["id"] = f"cyc{i}"
     model["findings"] += findings
+    stamp(model, "find_cycles", root)
     out = a.out or a.model
     with open(out, "w", encoding="utf-8") as fh:
         json.dump(model, fh, indent=2, ensure_ascii=False)

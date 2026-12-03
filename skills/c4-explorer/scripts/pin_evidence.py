@@ -26,6 +26,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from stamp import stamp  # noqa: E402
 import scan_symbols as sc  # noqa: E402
 from generate_code_level import matcher  # noqa: E402
 
@@ -138,6 +139,7 @@ def main():
                 if res:
                     ev["file"], ev["line"] = res
                     pinned_rel += 1
+    stamp(model, "pin_evidence", root)
     out = a.out or a.model
     with open(out, "w", encoding="utf-8") as fh:
         json.dump(model, fh, indent=2, ensure_ascii=False)

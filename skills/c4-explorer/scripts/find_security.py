@@ -39,6 +39,7 @@ import sys
 from collections import Counter, defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from stamp import stamp  # noqa: E402
 import scan_symbols as sc  # noqa: E402
 
 TEXT_EXT = set(sc.EXTS) | {".json", ".yml", ".yaml", ".toml", ".sh", ".env", ".cfg", ".ini", ".tf", ".conf", ".properties"}
@@ -282,6 +283,7 @@ def main():
     for i, f in enumerate(findings, 1):
         f["id"] = f"sec{i}"
     model["findings"] += findings
+    stamp(model, "find_security", root)
     out = a.out or a.model
     with open(out, "w", encoding="utf-8") as fh:
         json.dump(model, fh, indent=2, ensure_ascii=False)

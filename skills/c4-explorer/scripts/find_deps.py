@@ -25,6 +25,7 @@ import sys
 from collections import defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from stamp import stamp  # noqa: E402
 import scan_symbols as sc  # noqa: E402
 
 NODE_BUILTINS = set("""assert async_hooks buffer child_process cluster console constants crypto dgram diagnostics_channel dns domain events fs
@@ -290,6 +291,7 @@ def main():
     for i, f in enumerate(findings, 1):
         f["id"] = f"dep{i}"
     model["findings"] = [f for f in model.get("findings", []) if not f["kind"].startswith("dep_")] + findings
+    stamp(model, "find_deps", root)
     out = a.out or a.model
     with open(out, "w", encoding="utf-8") as fh:
         json.dump(model, fh, indent=2, ensure_ascii=False)

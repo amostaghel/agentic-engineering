@@ -25,6 +25,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from stamp import stamp  # noqa: E402
 import scan_symbols as sc  # noqa: E402
 
 DEFAULT_KINDS = "function,method,class,type,route,const"
@@ -176,6 +177,7 @@ def main():
             print(f"  {n:4d}  {d}")
     if a.dry_run:
         return 0
+    stamp(model, "generate_code_level", root)
     out = a.out or a.model
     with open(out, "w", encoding="utf-8") as f:
         json.dump(model, f, indent=2, ensure_ascii=False)

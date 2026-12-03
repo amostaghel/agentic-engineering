@@ -61,3 +61,6 @@ The generator also writes a top-level `coverage` object (`files_total`, `files_a
 A complete example: `examples/bookshelf.json`.
 
 Generated call relationships (from `find_calls.py`) carry `generated: true`, `confidence` (`high`|`medium`) and `count` (call sites). Code elements may carry the tags `unreferenced` or `tests_only`; they are candidates to check, not proof (entry points and public APIs look the same).
+
+## analysis (written by the scripts, do not edit by hand)
+`analysis.at` is when the analysis last ran (ISO-8601 with UTC offset); `analysis.layers.<script>.at` is when each step ran; `analysis.commit` / `analysis.dirty` say which git commit was analysed and whether uncommitted changes were included. The viewer shows this in the header so readers know how fresh the map is.
