@@ -1390,7 +1390,7 @@ class AnalysisStampTests(unittest.TestCase):
             self.assertEqual(a["at"], max(v["at"] for v in a["layers"].values()))
         self.assertEqual(set(a["layers"]), set(self.LAYERS))
 
-    def test_records_the_commit_that_was_analysed(self):
+    def test_records_the_commit_that_was_analyzed(self):
         d, path = self.make(git=True)
         self.assertEqual(run("find_deps.py", path, "--root", d).returncode, 0)
         a = self.load_model(path)["analysis"]
@@ -1400,7 +1400,7 @@ class AnalysisStampTests(unittest.TestCase):
         with open(os.path.join(d, "src", "b.ts"), "w", encoding="utf-8") as f:
             f.write("export const b = 1;\n")
         self.assertEqual(run("find_deps.py", path, "--root", d).returncode, 0)
-        self.assertTrue(self.load_model(path)["analysis"]["dirty"])   # uncommitted changes were part of what was analysed
+        self.assertTrue(self.load_model(path)["analysis"]["dirty"])   # uncommitted changes were part of what was analyzed
 
     def test_works_outside_git_and_updates_on_rerun(self):
         d, path = self.make(git=False)
@@ -1417,7 +1417,7 @@ class AnalysisStampTests(unittest.TestCase):
     def test_viewer_shows_when_the_analysis_ran(self):
         with open(os.path.join(ROOT, "skills", "c4-explorer", "assets", "viewer.html"), encoding="utf-8") as f:
             html = f.read()
-        for needle in ("M.analysis", 'id="analysed"', "toLocaleString"):
+        for needle in ("M.analysis", 'id="analyzed"', "toLocaleString"):
             self.assertIn(needle, html)
 
 

@@ -3,7 +3,7 @@
 Writes into the model:
   analysis.layers[NAME].at   ISO-8601 time with UTC offset when that step last ran
   analysis.at                the latest of those (what the viewer shows)
-  analysis.commit            short git HEAD of the repo that was analysed (null outside git)
+  analysis.commit            short git HEAD of the repo that was analyzed (null outside git)
   analysis.dirty             true when the working tree had uncommitted changes at that moment
 Python stdlib only.
 """
