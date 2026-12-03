@@ -56,7 +56,9 @@ class ValidatorTests(unittest.TestCase):
                 "evidence": [{"file": "a.sql", "line": 2}]}
         m["elements"].append(dict(base, id="db_unused", tags=["db-generated"]))
         m["elements"].append(dict(base, id="hand_orphan"))
+        m["elements"][-2]["evidence"] = [{"file": "a.sql", "line": 1}]   # a statement that starts on line 1 is real evidence for a generated element
         _, warnings = validate_model.validate(m)
+        self.assertFalse(any("db_unused" in w and "line 1" in w for w in warnings), warnings)
         self.assertFalse(any("db_unused" in w and "orphan" in w for w in warnings), warnings)   # db_unused_table already reports it
         self.assertTrue(any("hand_orphan" in w and "orphan" in w for w in warnings), warnings)
 
@@ -1250,6 +1252,91 @@ class QualityTests(unittest.TestCase):
             m2 = json.load(f)
         self.assertEqual(len([f for f in m2["findings"] if f["kind"].startswith("quality_")]), n)
         self.assertEqual(len({f["id"] for f in m2["findings"]}), len(m2["findings"]))
+        self.assertEqual(run("validate_model.py", path).returncode, 0)
+
+
+class PinEvidenceTests(unittest.TestCase):
+    FILES = {
+        "src/pages/Home.tsx": "// header\n// more\nimport x from 'y';\n\nexport function Home() {\n  return 1;\n}\nexport function Other() {\n  return 2;\n}\n",
+        "src/pages/Big.tsx": "import a from 'a';\nexport const A = () => 1;\nexport const B = () => 2;\nexport const C = () => 3;\n",
+        "config/app.toml": "# settings\n\n[api]\nport = 1\n",
+        "lib/util.ts": "export function good() {\n  return 1;\n}\n",
+        "src/pages/sub/Deep.tsx": "export const D1 = () => 1;\nexport const D2 = () => 2;\n",
+        "src/pages/sub/types.ts": "export type T1 = 1;\nexport type T2 = 2;\nexport type T3 = 3;\nexport type T4 = 4;\nexport type T5 = 5;\nexport type T6 = 6;\n",
+        "app/Top.ts": "export const top = () => 1;\n",
+        "app/inner/Many.ts": "".join(f"export const m{i} = () => {i};\n" for i in range(5)),
+        "lib/header.ts": "/** docs */\n\nexport function late() {\n  return 1;\n}\n",
+    }
+
+    def setup_repo(self, elements, relationships=()):
+        d = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(d, ignore_errors=True))
+        for rel, text in self.FILES.items():
+            full = os.path.join(d, rel)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "w", encoding="utf-8") as f:
+                f.write(text)
+        ev = [{"file": "lib/util.ts", "line": 1}]
+        base = [{"id": "sys", "type": "system", "name": "T", "description": "d", "status": "observed", "evidence": ev},
+                {"id": "web", "type": "container", "parent": "sys", "name": "Web", "technology": "x", "description": "d", "status": "observed", "evidence": [{"file": "lib/util.ts", "line": 2}]}]
+        model = {"version": "1", "name": "T", "elements": base + list(elements), "relationships": list(relationships)}
+        path = os.path.join(d, "m.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(model, f)
+        r = run("pin_evidence.py", path, "--root", d)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(path, encoding="utf-8") as f:
+            return d, path, json.load(f)
+
+    def comp(self, i, evidence, status="inferred", **kw):
+        return dict({"id": i, "type": "component", "parent": "web", "name": i, "technology": "ts", "description": "d", "status": status, "evidence": evidence}, **kw)
+
+    def ev(self, m, i):
+        return next(e for e in m["elements"] if e["id"] == i)["evidence"][0]
+
+    def test_folder_evidence_points_at_a_symbol_in_the_busiest_file(self):
+        d, path, m = self.setup_repo([self.comp("pages", [{"file": "src/pages", "line": 1}], files=["src/pages/**"])])
+        self.assertEqual((self.ev(m, "pages")["file"], self.ev(m, "pages")["line"]), ("src/pages/Big.tsx", 2))   # Big has 3 exports, Home 2
+        self.assertEqual(next(e for e in m["elements"] if e["id"] == "pages")["status"], "observed")
+
+    def test_the_cited_folder_wins_over_broader_globs_and_types_do_not_count(self):
+        d, path, m = self.setup_repo([self.comp("sub", [{"file": "src/pages/sub", "line": 1}], files=["src/pages/**"])])
+        self.assertEqual((self.ev(m, "sub")["file"], self.ev(m, "sub")["line"]), ("src/pages/sub/Deep.tsx", 1))   # not Big.tsx (outside the folder), not types.ts (6 type-only exports)
+
+    def test_files_directly_in_the_folder_beat_deeper_ones(self):
+        d, path, m = self.setup_repo([self.comp("app", [{"file": "app", "line": 1}])])
+        self.assertEqual(self.ev(m, "app")["file"], "app/Top.ts")   # Many.ts has more exports but lives in a sub-folder
+
+    def test_line_one_moves_to_the_first_symbol_or_first_real_line(self):
+        d, path, m = self.setup_repo([self.comp("home", [{"file": "src/pages/Home.tsx", "line": 1}]),
+                                      self.comp("cfg", [{"file": "config/app.toml", "line": 1}]),
+                                      self.comp("late", [{"file": "lib/header.ts", "line": 1}])])
+        self.assertEqual(self.ev(m, "home")["line"], 5)
+        self.assertEqual(self.ev(m, "cfg")["line"], 3)
+        self.assertEqual(self.ev(m, "late")["line"], 3)
+
+    def test_missing_path_falls_back_to_the_component_files(self):
+        d, path, m = self.setup_repo([self.comp("gone", [{"file": "src/pages/nothing-.ts", "line": 1}], files=["src/pages/**"])])
+        self.assertEqual(self.ev(m, "gone")["file"], "src/pages/Big.tsx")
+
+    def test_good_evidence_generated_and_unfindable_are_left_alone(self):
+        d, path, m = self.setup_repo([self.comp("ok", [{"file": "lib/util.ts", "line": 2}], status="observed"),
+                                      self.comp("gen", [{"file": "src/pages/Home.tsx", "line": 1}], tags=["generated"]),
+                                      self.comp("nowhere", [{"file": "nope/none.ts", "line": 1}])])
+        self.assertEqual(self.ev(m, "ok")["line"], 2)
+        self.assertEqual(self.ev(m, "gen")["line"], 1)
+        self.assertEqual(self.ev(m, "nowhere")["file"], "nope/none.ts")
+        self.assertEqual(next(e for e in m["elements"] if e["id"] == "nowhere")["status"], "inferred")
+
+    def test_relationships_and_rerun(self):
+        ext = {"id": "ext", "type": "system", "name": "Ext", "description": "d", "external": True, "status": "observed", "evidence": [{"file": "lib/util.ts", "line": 2}]}
+        rel = {"from": "web", "to": "ext", "description": "Fetches pages from", "technology": "x", "status": "observed", "evidence": [{"file": "src/pages/Home.tsx", "line": 1}]}
+        d, path, m = self.setup_repo([ext], [rel])
+        self.assertEqual(m["relationships"][0]["evidence"][0]["line"], 5)
+        before = json.dumps(m, sort_keys=True)
+        self.assertEqual(run("pin_evidence.py", path, "--root", d).returncode, 0)
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual(json.dumps(json.load(f), sort_keys=True), before)   # idempotent
         self.assertEqual(run("validate_model.py", path).returncode, 0)
 
 
