@@ -73,3 +73,5 @@ Show the user: systems, containers (name, technology, one line each), the 5-8 ke
 ## Large repos
 
 If there are more than about 50 source files, delegate the scan to an Explore subagent. Ask it for a table: `candidate | kind (container/component/external/person) | evidence file:line | confidence`. You then decide the model; do not let the subagent write the JSON.
+
+The viewer's **Map completeness** button lists where the map itself is thin (evidence on a folder or line 1, inferred boxes, unconnected boxes, empty code levels). It is computed by `build_viewer.py` from the validator's warnings each build; the model file is not changed.

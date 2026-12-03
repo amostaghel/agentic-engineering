@@ -35,6 +35,20 @@ class ValidatorTests(unittest.TestCase):
         errors, _ = validate_model.validate(m)
         self.assertTrue(any(needle in e for e in errors), f"{needle!r} not in {errors}")
 
+    def test_completeness_groups_the_warnings(self):
+        m = load()
+        comp = next(e for e in m["elements"] if e["type"] == "component")
+        m["elements"].append({"id": "folder_c", "type": "component", "parent": comp["parent"], "name": "Folder C", "technology": "ts", "description": "d",
+                              "status": "inferred", "evidence": [{"file": "src/x", "line": 1}]})
+        c = validate_model.completeness(m)
+        kinds = {g["kind"]: g for g in c["groups"]}
+        for k in ("line_one", "inferred", "orphan", "thin_code"):
+            self.assertIn(k, kinds)
+        self.assertIn("folder_c", {i["id"] for i in kinds["line_one"]["items"]})
+        self.assertEqual(next(i["name"] for i in kinds["inferred"]["items"] if i["id"] == "folder_c"), "Folder C")
+        self.assertEqual(c["total"], sum(g["count"] for g in c["groups"]))
+        self.assertTrue(all(g["label"] and g["hint"] for g in c["groups"]))
+
     def test_unused_generated_db_elements_are_not_orphan_warnings(self):
         m = load()
         comp = next(e for e in m["elements"] if e["type"] == "component")
@@ -129,7 +143,7 @@ class ViewTests(unittest.TestCase):
     def test_findings_panel_has_filters(self):
         with open(os.path.join(ROOT, "skills", "c4-explorer", "assets", "viewer.html"), encoding="utf-8") as f:
             html = f.read()
-        for needle in ("F_ABOUT", "fAbout", "F_GROUPS", "fMatch", 'id="fq"', "data-clear", "No findings match these filters"):
+        for needle in ("renderCompleteness", "bCompleteness", "M.completeness", "F_ABOUT", "fAbout", "F_GROUPS", "fMatch", 'id="fq"', "data-clear", "No findings match these filters"):
             self.assertIn(needle, html)
         for prefix in ("sec_", "perf_", "quality_", "db_", "dep_", "cycle_", "churn_"):
             self.assertIn(f"'{prefix}'", html)   # every layer has a filter group
@@ -1264,6 +1278,14 @@ class ExportTests(unittest.TestCase):
             self.assertIn('element "Person" {\n                shape Person\n            }', text)
             for needle in ("workspace ", "softwareSystem", "component ", "reader -> web", "systemContext bookshelf", "component api", "Code-level elements not exported"):
                 self.assertIn(needle, text)
+
+    def test_viewer_embeds_completeness_without_changing_the_model_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "i.html")
+            before = open(FIXTURE, encoding="utf-8").read()
+            self.assertEqual(run("build_viewer.py", FIXTURE, "-o", out, "--root", d, "--no-elk").returncode, 0)
+            self.assertIn('"completeness"', open(out, encoding="utf-8").read())
+            self.assertEqual(open(FIXTURE, encoding="utf-8").read(), before)
 
     def test_viewer_embeds_model_and_escapes_script_end(self):
         m = copy.deepcopy(load())

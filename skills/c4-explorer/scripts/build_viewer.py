@@ -12,6 +12,9 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import validate_model  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE = os.path.join(HERE, "..", "assets", "viewer.html")
 PATTERN = re.compile(r"/\*MODEL_START\*/.*?/\*MODEL_END\*/", re.S)
@@ -33,6 +36,7 @@ def main():
     with open(a.model, encoding="utf-8") as f:
         model = json.load(f)
     model.setdefault("root", os.path.abspath(a.root))
+    model["completeness"] = validate_model.completeness(model)   # computed fresh at build time; the model file is not changed
     # keep the JSON safe inside a <script> element
     data = json.dumps(model, ensure_ascii=False).replace("</", "<\\/").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
     with open(TEMPLATE, encoding="utf-8") as f:

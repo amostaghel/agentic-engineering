@@ -61,6 +61,7 @@ footer i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-ri
     <div id="searchwrap"><input id="search" placeholder="Search elements  ( / )" autocomplete="off"><div id="results"></div></div>
     <label><input type="checkbox" id="fExt"> hide external</label>
     <label><input type="checkbox" id="fAssume"> highlight assumptions</label>
+    <button id="bCompleteness" title="Where the map is thin: weak evidence, guesses, unconnected boxes" style="display:none">Map completeness</button>
     <button id="bFindings" title="Duplicates and competing mechanisms found in the code" style="display:none">Findings</button>
     <button id="bUp" title="Up one level (Esc)">▲ Up</button>
     <button id="bFit" title="Fit to screen (F)">Fit</button>
@@ -113,7 +114,7 @@ function parseHash() {
   const sel = m[1] && els.has(m[1]) ? m[1] : null;
   return { focus, sel };
 }
-let panelMode = null; // 'findings' while the findings list is open
+let panelMode = null; // 'findings' or 'completeness' while that list is open // 'findings' while the findings list is open
 function go(focus, sel) { panelMode = null; location.hash = '#/' + (focus || (sel ? '~' : '')) + (sel ? '/' + sel : ''); }
 function goToElement(id) { const e = els.get(id); go(e.parent || null, id); }
 
@@ -664,6 +665,18 @@ function fMatch(f) {
   if (fState.sev.size && !fState.sev.has(f.severity || 'none')) return false;
   return !fState.q || fText(f).includes(fState.q);
 }
+function renderCompleteness() {
+  const p = document.getElementById('panel'), C = M.completeness || { total: 0, groups: [] };
+  let h = `<h2>Map completeness (${C.total})</h2><div class="kind">How far to trust this map</div><p style="color:var(--muted);font-size:12px">These are gaps in the map itself, not problems in the code. Each group says what it means; click a name to open it.</p>`;
+  if (!C.groups.length) h += '<p>Nothing flagged: every box has decisive evidence and a connection.</p>';
+  C.groups.forEach(g => {
+    h += `<h3>${esc(g.label)} (${g.count})</h3><p style="color:var(--muted);font-size:12px;margin:2px 0">${esc(g.hint)}</p><ul>`;
+    g.items.forEach(i => { h += `<li>${i.id && els.has(i.id) ? `<a data-o="${esc(i.id)}">${esc(i.name)}</a>` : esc(i.name || i.detail)} <span style="color:var(--muted)">${esc(i.detail)}</span></li>`; });
+    h += '</ul>';
+  });
+  p.innerHTML = h;
+  p.querySelectorAll('a[data-o]').forEach(a => a.onclick = () => goToElement(a.dataset.o));
+}
 function fAbout() {
   const gs = [...fState.groups];
   let h = gs.length ? gs.map(g => `<p style="margin:4px 0"><b>${esc(g)}.</b> ${esc(F_ABOUT[g])}</p>`).join('')
@@ -716,6 +729,7 @@ Object.keys(KIND_LABEL).forEach(k => {
 }
 function renderPanel() {
   if (panelMode === 'findings') return renderFindings();
+  if (panelMode === 'completeness') return renderCompleteness();
   const p = document.getElementById('panel');
   const id = cur.sel || cur.focus;
   if (!id) {
@@ -773,6 +787,9 @@ function renderLegend() {
 const bF = document.getElementById('bFindings');
 if ((M.findings || []).length) { bF.style.display = ''; bF.textContent = `Findings (${M.findings.length})`; }
 bF.onclick = () => { panelMode = panelMode === 'findings' ? null : 'findings'; renderPanel(); };
+const bC = document.getElementById('bCompleteness');
+if (M.completeness && M.completeness.total) { bC.style.display = ''; bC.textContent = `Map completeness (${M.completeness.total})`; }
+bC.onclick = () => { panelMode = panelMode === 'completeness' ? null : 'completeness'; renderPanel(); };
 document.getElementById('bUp').onclick = up;
 function up() { if (!cur.focus) return; const p = els.get(cur.focus).parent || null; go(p, cur.focus); }
 document.getElementById('bFit').onclick = fit;

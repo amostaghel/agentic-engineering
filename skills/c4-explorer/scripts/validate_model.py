@@ -142,6 +142,32 @@ def validate(model):
     return errors, warnings
 
 
+COMPLETENESS = [
+    ("line_one", "Evidence is a folder or line 1", "line 1 of a file, or a whole folder, only shows the thing exists. Point at the line that proves it (the route, the client setup, the config key).", "points at line 1"),
+    ("inferred", "Inferred, not observed", "built from reading the code, not confirmed by a single decisive line. Treat these boxes as a good guess.", "inferred from evidence"),
+    ("orphan", "Not connected to anything", "no relationship in or out: either it is standalone (fine) or a connection is missing from the map.", "(orphan)"),
+    ("thin_code", "Few code-level elements", "fewer than 3 functions, classes or routes listed, so the code level of this component is mostly empty (expected for SQL, config and test-only components).", "thin code level"),
+    ("details", "Missing description or technology", "a box or arrow without a description or technology label.", ("no description", "no technology")),
+]
+
+
+def completeness(model):
+    """Group the validator's warnings by what they mean for how far the map can be trusted."""
+    _, warnings = validate(model)
+    names = {e.get("id"): e.get("name") for e in model.get("elements", []) if isinstance(e, dict)}
+    groups = {k: [] for k, *_ in COMPLETENESS}
+    for w in warnings:
+        for k, _l, _h, needle in COMPLETENESS:
+            if any(n in w for n in ((needle,) if isinstance(needle, str) else needle)):
+                m = re.search(r"(?:element|component) '([^']+)'", w)
+                ident = m.group(1) if m else w.split(":")[0]
+                detail = w.split(": ", 1)[1] if ": " in w else w
+                groups[k].append({"id": ident if m else "", "name": names.get(ident, ident), "detail": detail})
+                break
+    out = [{"kind": k, "label": l, "hint": h, "count": len(groups[k]), "items": groups[k]} for k, l, h, _ in COMPLETENESS if groups[k]]
+    return {"total": sum(g["count"] for g in out), "groups": out}
+
+
 def main(argv):
     if len(argv) != 2:
         print(__doc__)
