@@ -251,6 +251,26 @@ class GeneratorTests(unittest.TestCase):
             self.assertEqual(sorted(e["id"] for e in m2["elements"] if "generated" in (e.get("tags") or [])), first)
             self.assertIn("hand", {e["id"] for e in m2["elements"]})
 
+    def test_line_one_component_evidence_moves_to_first_symbol_of_an_owned_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.make_repo(d)
+            path = self.model(d)
+            with open(path, encoding="utf-8") as f:
+                m = json.load(f)
+            for e in m["elements"]:
+                if e["id"] == "loan_svc":
+                    e["evidence"] = [{"file": "src/svc/loans.ts", "line": 1}]
+                if e["id"] == "auth_ctrl":
+                    e["evidence"] = [{"file": "not/owned.ts", "line": 1}]
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(m, f)
+            self.assertEqual(run("generate_code_level.py", path, "--root", d, "--scan", "src").returncode, 0)
+            with open(path, encoding="utf-8") as f:
+                m2 = json.load(f)
+            ev = {e["id"]: e["evidence"][0] for e in m2["elements"] if e["id"] in ("loan_svc", "auth_ctrl")}
+            self.assertEqual(ev["loan_svc"]["line"], 2)       # first symbol, not the doc comment
+            self.assertEqual(ev["auth_ctrl"]["line"], 1)      # file the component does not own: untouched
+
     def test_empty_scan_is_an_error(self):
         with tempfile.TemporaryDirectory() as d:
             path = self.model(d)
@@ -438,6 +458,81 @@ class OverlapTests(unittest.TestCase):
             with open(path, encoding="utf-8") as f:
                 self.assertEqual(len(json.load(f)["findings"]), n)
             self.assertEqual(run("validate_model.py", path).returncode, 0)
+
+
+class OverlapNoiseAndCopiesTests(unittest.TestCase):
+    def build(self, files, comps):
+        d = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(d, ignore_errors=True))
+        for rel, text in files.items():
+            full = os.path.join(d, rel)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "w", encoding="utf-8") as f:
+                f.write(text)
+        els = [{"id": "sys", "type": "system", "name": "T", "description": "d", "status": "observed", "evidence": [{"file": next(iter(files)), "line": 1}]},
+               {"id": "web", "type": "container", "parent": "sys", "name": "Web", "technology": "x", "description": "d", "status": "observed", "evidence": [{"file": next(iter(files)), "line": 1}]}]
+        for cid, g in comps.items():
+            els.append({"id": cid, "type": "component", "parent": "web", "name": cid, "technology": "ts", "description": "d", "status": "observed", "evidence": [{"file": next(iter(files)), "line": 1}], "files": [g]})
+        path = os.path.join(d, "m.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"version": "1", "name": "T", "elements": els, "relationships": []}, f)
+        self.assertEqual(run("generate_code_level.py", path, "--root", d).returncode, 0)
+        self.assertEqual(run("find_overlaps.py", path, "--root", d).returncode, 0)
+        with open(path, encoding="utf-8") as f:
+            m = json.load(f)
+        return m, {e["id"]: e["name"] for e in m["elements"]}
+
+    def fn(self, name, k):
+        return f"export function {name}(a) {{\n  return a + {k};\n}}\n"
+
+    def test_plural_only_and_directional_name_pairs_are_not_reported(self):
+        files = {"src/x.ts": self.fn("processLine", 1) + self.fn("processLines", 2) + self.fn("getColorFromPosition", 3) + self.fn("getPositionFromColor", 4)
+                 + self.fn("todayUtc", 5) + self.fn("utcToday", 6) + self.fn("trackEvent", 7) + self.fn("track_event", 8)}
+        m, names = self.build(files, {"c": "src/**"})
+        sims = [sorted(names[i] for i in f["elements"]) for f in m["findings"] if f["kind"] == "similar_name"]
+        self.assertIn(["todayUtc()", "utcToday()"], sims)
+        self.assertIn(["trackEvent()", "track_event()"], sims)      # same name in two spellings is worth a look
+        self.assertEqual(len(sims), 2)                               # plural and from/to pairs are noise
+
+    BIG = "import { a } from './a';\nexport function {n}(rows) {\n  const out = [];\n  for (const r of rows) {\n    if (r.ok && r.size > {k}) {\n      out.push({ id: r.id, size: r.size * {k} });\n    }\n  }\n  return out.sort((x, y) => x.size - y.size);\n}\n"
+
+    def test_copied_folder_is_one_finding_and_unrelated_same_name_files_are_not(self):
+        files = {}
+        for i, n in enumerate(["alpha", "beta", "gamma"]):
+            body = self.BIG.replace("{n}", n).replace("{k}", str(i + 2))
+            files[f"supabase/functions/{n}.ts"] = body
+            files[f"backend/supabase/functions/{n}.ts"] = body.replace(";", ";;") .replace(";;", ";") + "// drifted\n"
+        files["x/util.ts"] = "export const one = (a) => a.map((v) => v * 3).filter(Boolean).reduce((s, v) => s + v, 0);\nexport const two = 2;\n"
+        files["y/util.ts"] = "export class Thing {\n  constructor(private name: string) {}\n  greet() { return `hi ${this.name}`; }\n  shout() { return this.greet().toUpperCase(); }\n}\n"
+        m, _ = self.build(files, {"c1": "supabase/**", "c2": "backend/**", "c3": "x/**", "c4": "y/**"})
+        fs = [f for f in m["findings"] if f["kind"] == "duplicate_file"]
+        self.assertEqual(len(fs), 1)
+        f = fs[0]
+        self.assertEqual(f["scope"], "folder")
+        self.assertEqual(f["matched"], 3)
+        self.assertIn("backend/supabase/functions", f["summary"])
+        self.assertIn("supabase/functions", f["summary"])
+        self.assertGreaterEqual(f["score"], 0.8)
+
+    def test_mirrored_folder_is_found_even_when_every_file_is_called_index_ts(self):
+        files = {}
+        for i in range(10):
+            body = self.BIG.replace("{n}", f"fn{i}").replace("{k}", str(i + 2))
+            files[f"supabase/functions/f{i}/index.ts"] = body
+            if i < 4:
+                files[f"backend/supabase/functions/f{i}/index.ts"] = body + "// drift\n"
+        m, _ = self.build(files, {"c1": "supabase/**", "c2": "backend/**"})
+        fs = [f for f in m["findings"] if f["kind"] == "duplicate_file"]
+        self.assertEqual([(f["scope"], f["matched"]) for f in fs], [("folder", 4)])
+        self.assertIn("backend/supabase/functions is a near-copy of supabase/functions", fs[0]["summary"])
+        self.assertIn("4 of its 4 files", fs[0]["summary"])
+        self.assertIn("(10 files there)", fs[0]["summary"])
+
+    def test_single_copied_file_is_reported_as_a_file(self):
+        body = self.BIG.replace("{n}", "solo").replace("{k}", "5")
+        m, _ = self.build({"a/solo.ts": body, "b/solo.ts": body + "// copy\n", "c/other.ts": self.fn("zzz", 1)}, {"c1": "a/**", "c2": "b/**", "c3": "c/**"})
+        fs = [f for f in m["findings"] if f["kind"] == "duplicate_file"]
+        self.assertEqual([f["scope"] for f in fs], ["file"])
 
 
 class ExportTests(unittest.TestCase):

@@ -642,7 +642,7 @@ function evLink(ev) {
   if (M.root) return `<a href="vscode://file/${encodeURI(M.root.replace(/\/$/, '') + '/' + ev.file)}${ev.line ? ':' + ev.line : ''}" title="Open in VS Code"><code>${esc(label)}</code></a>${ev.note ? ' — ' + esc(ev.note) : ''}`;
   return `<code>${esc(label)}</code>${ev.note ? ' — ' + esc(ev.note) : ''}`;
 }
-const KIND_LABEL = { multiple_mechanisms: 'Competing mechanisms', duplicate: 'Near-duplicate code', similar_name: 'Similar names' };
+const KIND_LABEL = { multiple_mechanisms: 'Competing mechanisms', duplicate_file: 'Copied files and folders', duplicate: 'Near-duplicate code', similar_name: 'Similar names' };
 function renderFindings() {
   const p = document.getElementById('panel'), F = M.findings || [];
   let h = `<h2>Findings (${F.length})</h2><div class="kind">Leads to check, not verdicts</div><p style="color:var(--muted)">A duplicate may be deliberate; two mechanisms may be a migration in progress. Each lead says what was matched.</p>`;
@@ -653,6 +653,7 @@ function renderFindings() {
     list.forEach(f => {
       h += `<li><b>${esc(f.concern ? f.concern + ': ' : '')}</b>${esc(f.summary)}`;
       if (f.mechanisms) h += '<ul>' + f.mechanisms.map(m => `<li>${esc(m.mechanism)} <span style="color:var(--muted)">(${m.files} file${m.files === 1 ? '' : 's'})</span><br>${(m.evidence || []).map(evLink).join('<br>')}</li>`).join('') + '</ul>';
+      else if (!(f.elements || []).length) h += '<br>' + (f.evidence || []).map(evLink).join('<br>') + (f.files ? `<br><span style="color:var(--muted)">${f.files.length} file pairs, e.g. ${esc(f.files[0][0])} ↔ ${esc(f.files[0][1])}</span>` : '');
       else h += '<br>' + (f.elements || []).filter(i => els.has(i)).map(i => `<a data-o="${esc(i)}">${esc(els.get(i).name)}</a>`).join(' · ') + (f.score && f.score < 1 ? ` <span style="color:var(--muted)">(${Math.round(f.score * 100)}% similar)</span>` : '');
       h += '</li>';
     });

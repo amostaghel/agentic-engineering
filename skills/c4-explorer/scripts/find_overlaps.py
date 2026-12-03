@@ -4,6 +4,8 @@
 Run generate_code_level.py first (it creates the code elements), ideally find_calls.py too.
 
 Finding kinds:
+  duplicate_file      a file (or, for 3+ matching files, a whole folder) that is a near-copy of another path
+                      with the same file name, such as backend/x/ mirroring x/
   duplicate           two functions/methods whose bodies have (almost) the same structure, even with renamed
                       variables. `score` is the Jaccard similarity of 4-token shingles (default threshold 0.85).
   similar_name        functions whose names use the same words in a different order or spelling
@@ -21,6 +23,7 @@ Re-running replaces earlier findings. Python stdlib only.
 import argparse
 import json
 import os
+import posixpath
 import re
 import sys
 from collections import Counter, defaultdict
@@ -115,6 +118,7 @@ def main():
     ap.add_argument("--root", default=os.getcwd())
     ap.add_argument("--min-score", type=float, default=0.85)
     ap.add_argument("--min-tokens", type=int, default=40)
+    ap.add_argument("--min-file-score", type=float, default=0.75, help="similarity for copied files (default 0.75)")
     ap.add_argument("-o", "--out")
     a = ap.parse_args()
     root = os.path.abspath(a.root)
@@ -165,6 +169,69 @@ def main():
                                         + (" in different components" if sx["comp"] != sy["comp"] else ""),
                              "evidence": [ev(sx), ev(sy)]})
 
+    # ---- copied files and folders ----
+    def file_shingles(f):
+        raw, _, lang = fd.text(f)
+        t = [x for x in TOKEN.findall(sc.strip_noise(raw, lang)) if x != ";"]
+        return len(t), {hash(tuple(t[i:i + 5])) for i in range(max(len(t) - 4, 0))}
+
+    by_base = defaultdict(list)
+    for f in fd.files:
+        if not sc.TEST_RE.search(f):
+            by_base[posixpath.basename(f)].append(f)
+    groups_to_compare = []
+    for base, fl in by_base.items():
+        if len(fl) <= 8:
+            groups_to_compare.append(fl)
+        else:  # index.ts, page.tsx...: only compare files that also share their folder name
+            sub = defaultdict(list)
+            for f in fl:
+                sub[posixpath.basename(posixpath.dirname(f))].append(f)
+            groups_to_compare += [g for g in sub.values() if len(g) <= 8]
+    pairs = []
+    for fl in groups_to_compare:
+        if len(fl) < 2:
+            continue
+        info = {f: file_shingles(f) for f in fl}
+        for i in range(len(fl)):
+            for j in range(i + 1, len(fl)):
+                (na, sa), (nb, sb) = info[fl[i]], info[fl[j]]
+                if min(na, nb) < 30:
+                    continue
+                score = len(sa & sb) / max(len(sa | sb), 1)
+                if score >= a.min_file_score:
+                    pairs.append((fl[i], fl[j], score))
+    folders = defaultdict(list)
+    for fa, fb, score in pairs:
+        da, db = posixpath.dirname(fa).split("/"), posixpath.dirname(fb).split("/")
+        k = 0
+        while k < min(len(da), len(db)) and da[-1 - k] == db[-1 - k]:
+            k += 1
+        shared = da[len(da) - k:] if k else []
+        folders[("/".join(da[:len(da) - k]), "/".join(db[:len(db) - k]))].append((fa, fb, score, shared))
+    for (pa, pb), items in folders.items():
+        if len(items) >= 3:
+            root_parts = []
+            for parts in zip(*[x[3] for x in items]):
+                if len(set(parts)) != 1:
+                    break
+                root_parts.append(parts[0])
+            dir_a, dir_b = "/".join(p for p in [pa] + root_parts if p), "/".join(p for p in [pb] + root_parts if p)
+            total_a = sum(1 for f in fd.files if f.startswith(dir_a + "/") and not sc.TEST_RE.search(f))
+            total_b = sum(1 for f in fd.files if f.startswith(dir_b + "/") and not sc.TEST_RE.search(f))
+            small, big = sorted([(dir_a, total_a), (dir_b, total_b)], key=lambda t: (t[1], t[0]))
+            avg = sum(x[2] for x in items) / len(items)
+            first = sorted(items)[0]
+            findings.append({"kind": "duplicate_file", "scope": "folder", "score": round(avg, 2), "elements": [], "matched": len(items),
+                             "summary": f"{small[0]} is a near-copy of {big[0]}: {len(items)} of its {small[1]} files match ({big[1]} files there), {round(avg * 100)}% similar on average",
+                             "files": [[x[0], x[1], round(x[2], 2)] for x in sorted(items)][:40],
+                             "evidence": [{"file": first[0], "line": 1}, {"file": first[1], "line": 1}]})
+        else:
+            for fa, fb, score, _ in items:
+                findings.append({"kind": "duplicate_file", "scope": "file", "score": round(score, 2), "elements": [],
+                                 "summary": f"{fa} and {fb} are {round(score * 100)}% the same file",
+                                 "evidence": [{"file": fa, "line": 1}, {"file": fb, "line": 1}]})
+
     # ---- similar names ----
     groups = defaultdict(list)
     for s in fns:
@@ -174,6 +241,11 @@ def main():
     for key, ss in groups.items():
         if len({x["short"].lower() for x in ss}) < 2 or len(ss) > 6:
             continue
+        seqs = {tuple(words(x["short"])) for x in ss}
+        if {"from", "to"} & set(key):
+            continue  # conversions in both directions (colorFromX / xFromColor) are not duplicates
+        if len(seqs) > 1 and len({tuple(stem(w) for w in q) for q in seqs}) == 1:
+            continue  # differ only by a plural (processLine / processLines)
         ids = sorted(x["id"] for x in ss)
         findings.append({"kind": "similar_name", "score": 1.0, "elements": ids,
                          "summary": "Same words in different form: " + ", ".join(sorted({name_of[i] for i in ids})) + ". Possibly two helpers for one job.",
@@ -209,7 +281,7 @@ def main():
                              "summary": f"{len(ms)} ways of doing {concern}: " + ", ".join(f"{d['mechanism']} ({d['files']} file(s))" for d in ms),
                              "mechanisms": ms, "evidence": [d["evidence"][0] for d in ms]})
 
-    order = {"multiple_mechanisms": 0, "duplicate": 1, "similar_name": 2}
+    order = {"multiple_mechanisms": 0, "duplicate_file": 1, "duplicate": 2, "similar_name": 3}
     findings.sort(key=lambda f: (order[f["kind"]], -f["score"], f["summary"]))
     for i, f in enumerate(findings, 1):
         f["id"] = f"f{i}"
@@ -220,9 +292,9 @@ def main():
         fh.write("\n")
 
     c = Counter(f["kind"] for f in findings)
-    print(f"{len(findings)} findings: {c['multiple_mechanisms']} concerns with several mechanisms, {c['duplicate']} near-duplicate pairs, {c['similar_name']} similar-name groups")
+    print(f"{len(findings)} findings: {c['multiple_mechanisms']} concerns with several mechanisms, {c['duplicate_file']} copied files/folders, {c['duplicate']} near-duplicate pairs, {c['similar_name']} similar-name groups")
     for f in findings:
-        if f["kind"] == "multiple_mechanisms" or f["score"] >= 0.95:
+        if f["kind"] in ("multiple_mechanisms", "duplicate_file") or f["score"] >= 0.95:
             print(f"  [{f['kind']}] {f['summary']}")
     print(f"wrote {out}")
     return 0

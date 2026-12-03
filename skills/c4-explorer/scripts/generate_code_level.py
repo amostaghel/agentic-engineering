@@ -139,6 +139,16 @@ def main():
                 new.append({"id": eid, "type": "code", "parent": c["id"], "name": name, "description": desc, "status": "observed",
                             "tags": ["generated", s["kind"]], "group": rel, "exported": s["exported"], "evidence": [{"file": rel, "line": s["line"]}]})
 
+    # evidence that points at line 1 of a file the component owns: move it to the first symbol there
+    first_line = {}
+    for e in new:
+        k = (e["parent"], e["group"])
+        first_line[k] = min(first_line.get(k, 10**9), e["evidence"][0]["line"])
+    for c in comps:
+        for ev in c.get("evidence") or []:
+            if ev.get("line") == 1 and (c["id"], ev.get("file")) in first_line:
+                ev["line"] = first_line[(c["id"], ev["file"])]
+
     unassigned = [f for f in universe if f not in owner]
     by_dir = {}
     for f in unassigned:
