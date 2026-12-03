@@ -1451,6 +1451,7 @@ class NaturallyThinTests(unittest.TestCase):
         "db/README.md": "# db\n",
         "settings/app.json": "{}\n",
         "settings/app.yml": "a: 1\n",
+        "pkg/__init__.py": "",
         "mixed/a.test.ts": "test('m', () => {});\n",
         "mixed/real.ts": "export function real() {}\n",
     }
@@ -1468,7 +1469,7 @@ class NaturallyThinTests(unittest.TestCase):
         model = {"version": "1", "name": "T", "elements": [
             {"id": "sys", "type": "system", "name": "T", "description": "d", "status": "observed", "evidence": ev},
             {"id": "web", "type": "container", "parent": "sys", "name": "Web", "technology": "x", "description": "d", "status": "observed", "evidence": ev},
-            comp("code", ["src/**"]), comp("tests", ["tests/**", "vitest.config.ts"]), comp("sql", ["db/**"]), comp("cfg", ["settings/**"]),
+            comp("code", ["src/**"]), comp("tests", ["tests/**", "vitest.config.ts", "pkg/__init__.py"]), comp("sql", ["db/**"]), comp("cfg", ["settings/**"]),
             comp("mixed", ["mixed/**"], tags=["keep-me"]), comp("nofiles", None, evidence=[{"file": "tests", "line": 1}])] + list(extra),
             "relationships": []}
         model["elements"][-1].pop("files")
@@ -1485,7 +1486,7 @@ class NaturallyThinTests(unittest.TestCase):
 
     def test_components_made_only_of_tests_sql_or_config_are_tagged(self):
         d, path, m = self.setup_repo()
-        self.assertIn("kind:tests", self.tags(m, "tests"))     # tests plus a vitest config
+        self.assertIn("kind:tests", self.tags(m, "tests"))     # tests plus a vitest config and an empty __init__.py (package markers do not count as code)
         self.assertIn("kind:sql", self.tags(m, "sql"))          # .sql plus a README
         self.assertIn("kind:config", self.tags(m, "cfg"))
         self.assertIn("kind:tests", self.tags(m, "nofiles"))   # no globs: falls back to the folder its evidence cites

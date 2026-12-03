@@ -69,6 +69,8 @@ CONFIG_NAME = re.compile(r"(^|/)(\.eslintrc[^/]*|\.prettierrc[^/]*|dockerfile[^/
 
 
 def file_kind(rel):
+    if os.path.basename(rel) == "__init__.py":
+        return "neutral"   # package marker, says nothing about what the component is
     ext = os.path.splitext(rel)[1].lower()
     if ext == ".sql":
         return "sql"
@@ -89,7 +91,7 @@ def all_repo_files(root):
 
 def thin_kind(files):
     """'tests' / 'sql' / 'config' when every file in a component is that kind of thing, else None."""
-    kinds = {file_kind(f) for f in files}
+    kinds = {file_kind(f) for f in files} - {"neutral"}
     if not kinds or "code" in kinds:
         return None
     if "tests" in kinds:
