@@ -156,7 +156,7 @@ class Schema:
 
     def table(self, sn, kind, file, line):
         self.tables[key(sn)] = {"sn": sn, "kind": kind, "cols": OrderedDict(), "fks": [], "rls": False, "policies": OrderedDict(),
-                                "triggers": OrderedDict(), "file": file, "line": line}
+                                "triggers": OrderedDict(), "indexes": [], "file": file, "line": line}
 
     def add_column(self, t, item, file, line):
         m = re.match(r'^("[^"]+"|[\w$]+)\s+(.*)$', item.strip(), re.S)
@@ -165,6 +165,8 @@ class Schema:
         name, rest = m.group(1).strip('"'), m.group(2)
         typ = COL_STOP.split(rest, 1)[0].strip() or "?"
         t["cols"][name] = {"type": typ, "file": file, "line": line}
+        if re.search(r"\b(PRIMARY KEY|UNIQUE)\b", rest, re.I):
+            t["indexes"].append((None, [name]))
         ref = re.search(r"REFERENCES\s+" + IDENT, rest, re.I)
         if ref:
             t["fks"].append(([name], norm(ref.group(1)), file, line))
@@ -188,6 +190,9 @@ class Schema:
                     if fk:
                         t["fks"].append(([c.strip().strip('"') for c in fk.group(1).split(",")], norm(fk.group(2)), file, line))
                     elif up.startswith(("PRIMARY KEY", "UNIQUE", "CHECK", "EXCLUDE", "LIKE")) or cons:
+                        im = re.match(r"(?:PRIMARY KEY|UNIQUE)\s*\(([^)]*)\)", item.strip(), re.I)
+                        if im:
+                            t["indexes"].append((None, [c.strip().strip('"') for c in im.group(1).split(",")]))
                         continue
                     else:
                         self.add_column(t, item, file, line)
@@ -219,6 +224,9 @@ class Schema:
                     fk = re.search(r"FOREIGN KEY\s*\(([^)]*)\)\s*REFERENCES\s+" + IDENT, a, re.I)
                     if fk:
                         t["fks"].append(([c.strip().strip('"') for c in fk.group(1).split(",")], norm(fk.group(2)), file, line))
+                elif re.match(r"ADD (CONSTRAINT \S+ )?(PRIMARY KEY|UNIQUE)\s*\(", a, re.I):
+                    im = re.search(r"(?:PRIMARY KEY|UNIQUE)\s*\(([^)]*)\)", a, re.I)
+                    t["indexes"].append((None, [c.strip().strip('"') for c in im.group(1).split(",")]))
                 elif re.match(r"ADD (COLUMN )?(IF NOT EXISTS )?(?!CONSTRAINT|PRIMARY|UNIQUE|FOREIGN|CHECK|EXCLUDE)", a, re.I):
                     self.add_column(t, re.sub(r"^ADD (COLUMN )?(IF NOT EXISTS )?", "", a, flags=re.I), file, line)
                 elif re.match(r"DROP COLUMN", a, re.I):
@@ -233,6 +241,19 @@ class Schema:
                     self.tables.pop(key(t["sn"]), None)
                     t["sn"] = (t["sn"][0], new)
                     self.tables[key(t["sn"])] = t
+            return
+        m = re.match(r"CREATE (?:UNIQUE )?INDEX (?:CONCURRENTLY )?(?:IF NOT EXISTS )?(?:(\"[^\"]+\"|[\w$]+) )?ON (?:ONLY )?" + IDENT + r"\s*(?:USING \w+\s*)?\((.*)\)", flat, re.I)
+        if m:
+            t = self.tables.get(key(norm(m.group(2))))
+            if t:
+                cols = [re.sub(r"\s+(ASC|DESC|NULLS .*)$", "", c.strip(), flags=re.I).strip('"') for c in split_top(m.group(3))]
+                t["indexes"].append((m.group(1).strip('"') if m.group(1) else None, cols))
+            return
+        m = re.match(r"DROP INDEX (?:CONCURRENTLY )?(?:IF EXISTS )?" + IDENT, flat, re.I)
+        if m:
+            nm = norm(m.group(1))[1]
+            for t in self.tables.values():
+                t["indexes"] = [(n, c) for n, c in t["indexes"] if n != nm]
             return
         m = re.match(r'CREATE POLICY ("[^"]+"|[\w$]+) ON ' + IDENT + r"\s*(.*)$", flat, re.I)
         if m:

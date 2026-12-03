@@ -1063,6 +1063,87 @@ class SecurityTests(unittest.TestCase):
         self.assertEqual(run("validate_model.py", path).returncode, 0)
 
 
+class PerformanceTests(unittest.TestCase):
+    FILES = {
+        "src/loops.ts": "export async function a(ids, sb) {\n  for (const id of ids) {\n    const r = await sb.from('users').select('*').eq('id', id);\n  }\n}\n"
+                        "export async function b(ids, sb) {\n  return Promise.all(ids.map(async (id) => sb.from('t').select('x').eq('id', id)));\n}\n"
+                        "export function c(a) {\n  return Array.from(a).map((x) => Buffer.from(x));\n}\n"
+                        "export function d(a, m) {\n  for (const x of a) {\n    m.get(x);\n  }\n}\n",
+        "src/reads.ts": "export const all = (sb) => sb.from('events').select('*');\n"
+                        "export const some = (sb) => sb.from('events').select('*').limit(50);\n"
+                        "export const one = (sb) => sb.from('events').select('*').eq('id', 1).single();\n"
+                        "export const ins = (sb, r) => sb.from('events').insert(r).select();\n"
+                        "export const filt = (sb, ids) => sb.from('events').select('*').in('id', ids);\n"
+                        "export const cnt = (sb) => sb.from('events').select('*', { count: 'exact', head: true });\n",
+        "src/server.ts": "import fs from 'fs';\nconst cfg = fs.readFileSync('cfg.json');\nrouter.post('/x', (req, res) => {\n  const t = fs.readFileSync('a.txt');\n  res.send(t);\n});\n",
+        "src/ui.tsx": "import _ from 'lodash';\nimport moment from 'moment';\nimport { get } from 'lodash-es';\nimport * as Icons from 'lucide-react';\n"
+                      "export function A() {\n  useEffect(() => {\n    fetch('/x');\n  });\n  useEffect(() => {\n    fetch('/y');\n  }, []);\n  useEffect(() => {\n    document.title = 'x';\n  });\n  return null;\n}\n",
+        "svc/loop.py": "def f(cur, xs):\n    for x in xs:\n        cur.execute('select 1')\n    total = 0\n    for x in xs:\n        total += x\n",
+        "svc/app.py": "import time\nimport requests\n\n\nasync def slow():\n    time.sleep(1)\n    requests.get('http://x')\n\n\ndef fine():\n    time.sleep(1)\n",
+        "supabase/migrations/001.sql": "create table public.users (id uuid primary key);\ncreate table public.orgs (id uuid primary key);\n"
+                                      "create table public.orders (\n  id uuid primary key,\n  user_id uuid references public.users(id),\n  org_id uuid references public.orgs(id)\n);\n"
+                                      "create index orders_org_idx on public.orders (org_id);\n"
+                                      "create table public.parent (id uuid primary key);\ncreate table public.child (\n  parent_id uuid references public.parent(id),\n  id uuid,\n  primary key (parent_id, id)\n);\n"
+                                      "create table public.note (id uuid primary key, owner uuid);\nalter table public.note add constraint note_owner_fk foreign key (owner) references public.users(id);\n",
+    }
+
+    def setup_repo(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(d, ignore_errors=True))
+        for rel, text in self.FILES.items():
+            full = os.path.join(d, rel)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "w", encoding="utf-8") as f:
+                f.write(text)
+        path = os.path.join(d, "m.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"version": "1", "name": "T", "elements": [{"id": "sys", "type": "system", "name": "T", "description": "d", "status": "observed", "evidence": [{"file": "src/server.ts", "line": 3}]}], "relationships": []}, f)
+        r = run("find_performance.py", path, "--root", d)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(path, encoding="utf-8") as f:
+            return d, path, json.load(f)
+
+    def spots(self, m, kind):
+        fs = [f for f in m["findings"] if f["kind"] == kind]
+        return {(e["file"], e["line"]) for f in fs for e in f["examples"]}
+
+    def test_queries_inside_loops(self):
+        d, path, m = self.setup_repo()
+        got = self.spots(m, "perf_n_plus_one")
+        self.assertEqual(got, {("src/loops.ts", 3), ("src/loops.ts", 7), ("svc/loop.py", 3)})   # Array.from / Buffer.from / Map.get in loops are fine
+        f = next(f for f in m["findings"] if f["kind"] == "perf_n_plus_one")
+        seq = {(e["file"], e["line"]): e["detail"] for e in f["examples"]}
+        self.assertIn("one at a time", seq[("src/loops.ts", 3)])
+        self.assertIn("all at once", seq[("src/loops.ts", 7)])
+
+    def test_queries_that_read_a_whole_table(self):
+        d, path, m = self.setup_repo()
+        self.assertEqual(self.spots(m, "perf_unbounded_query"), {("src/reads.ts", 1)})   # limit, single, filter, insert().select() and head-count are bounded
+
+    def test_foreign_keys_without_an_index(self):
+        d, path, m = self.setup_repo()
+        f = next(f for f in m["findings"] if f["kind"] == "perf_missing_fk_index")
+        cols = {e["detail"] for e in f["examples"]}
+        self.assertEqual(cols, {"orders.user_id", "note.owner"})   # org_id has an index, parent_id leads the primary key
+
+    def test_blocking_calls_in_handlers_heavy_imports_and_effects(self):
+        d, path, m = self.setup_repo()
+        self.assertEqual(self.spots(m, "perf_blocking_call"), {("src/server.ts", 4), ("svc/app.py", 6), ("svc/app.py", 7)})   # top-level read and sync def are fine
+        self.assertEqual(self.spots(m, "perf_heavy_import"), {("src/ui.tsx", 1), ("src/ui.tsx", 2), ("src/ui.tsx", 4)})
+        self.assertEqual(self.spots(m, "perf_effect_no_deps"), {("src/ui.tsx", 6)})   # has deps, or does no fetching: fine
+
+    def test_rerun_replaces_findings_and_model_stays_valid(self):
+        d, path, m = self.setup_repo()
+        n = len([f for f in m["findings"] if f["kind"].startswith("perf_")])
+        self.assertGreater(n, 0)
+        self.assertEqual(run("find_performance.py", path, "--root", d).returncode, 0)
+        with open(path, encoding="utf-8") as f:
+            m2 = json.load(f)
+        self.assertEqual(len([f for f in m2["findings"] if f["kind"].startswith("perf_")]), n)
+        self.assertEqual(len({f["id"] for f in m2["findings"]}), len(m2["findings"]))
+        self.assertEqual(run("validate_model.py", path).returncode, 0)
+
+
 class ExportTests(unittest.TestCase):
     def test_mermaid(self):
         with tempfile.TemporaryDirectory() as d:

@@ -59,6 +59,7 @@ There is **no cap**. The goal is a complete picture of the codebase, so you deci
    - `find_cycles.py`: import loops between files, call loops between components (run after `find_calls.py`).
    - `find_churn.py`: git history: most-changed files, files patched again and again, busy files that also have other findings (needs a git repo).
    - `find_security.py`: hardcoded secrets (never echoed), committed `.env` files, routes and functions with no visible auth, SQL built from strings, eval/innerHTML/shell, TLS off, unverified JWTs, open CORS, secrets in the browser bundle. It is a pattern scan, not a penetration test. Tell the user to rotate any real credential it reports.
+   - `find_performance.py`: database or HTTP calls inside loops (one at a time vs all at once), Supabase selects that read a whole table, foreign keys with no index, blocking calls in handlers and async code, whole-library imports in client code, `useEffect` with no dependency array. Pattern leads, not profiling; one-off `scripts/` folders are skipped for loops and whole-table reads.
 8. **Extras by hand (optional):** add relationships for flows the finder cannot see (events, DB-mediated, dynamic dispatch), citing the line. A hand-written relationship for the same pair wins over a generated one.
 9. Re-run the validator.
 
