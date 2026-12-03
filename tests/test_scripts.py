@@ -348,6 +348,76 @@ class CallFinderTests(unittest.TestCase):
             self.assertEqual(sum(1 for e in m2["elements"] if e["name"] == "requireUser()"), 1)
 
 
+class OverlapTests(unittest.TestCase):
+    BODY = "  const out = [];\n  for (const item of items) {\n    if (item.active && item.price > 0) {\n      out.push({ id: item.id, total: item.price * item.qty });\n    }\n  }\n  return out.sort((a, b) => a.total - b.total);\n"
+    FILES = {
+        "src/a/cart.ts": "export function summarizeCart(items) {\n" + BODY + "}\n",
+        "src/b/order.ts": "export function summariseOrder(items) {\n" + BODY.replace("item", "row").replace("out", "result") + "}\n"
+                          "export function todayUtc() {\n  return new Date().toISOString().slice(0, 10);\n}\n",
+        "src/c/time.ts": "export function utcToday() {\n  return new Date().toISOString().slice(0, 10);\n}\n"
+                         "export function unrelated(a, b) {\n  const x = a.map((v) => v * 2);\n  const y = b.filter(Boolean);\n  while (x.length > 3) {\n    x.pop();\n  }\n  return [x, y, JSON.stringify(a)];\n}\n",
+        "src/auth/one.ts": "import jwt from 'jsonwebtoken';\nexport function signA(u) {\n  return jwt.sign({ u }, 'k');\n}\n",
+        "src/auth/two.ts": "export async function signB(sb, e, p) {\n  return sb.auth.signInWithPassword({ email: e, password: p });\n}\n",
+    }
+
+    def setup_repo(self, d):
+        for rel, text in self.FILES.items():
+            full = os.path.join(d, rel)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "w", encoding="utf-8") as f:
+                f.write(text)
+        comp = lambda i, g: {"id": i, "type": "component", "parent": "web", "name": i, "technology": "ts", "description": "d", "status": "observed", "evidence": [{"file": "src/lib/price.ts", "line": 1}], "files": [g]}
+        model = {"version": "1", "name": "T", "elements": [
+            {"id": "sys", "type": "system", "name": "T", "description": "d", "status": "observed", "evidence": [{"file": "src/a/cart.ts", "line": 1}]},
+            {"id": "web", "type": "container", "parent": "sys", "name": "Web", "technology": "x", "description": "d", "status": "observed", "evidence": [{"file": "src/a/cart.ts", "line": 1}]},
+            comp("c_a", "src/a/**"), comp("c_b", "src/b/**"), comp("c_c", "src/c/**"), comp("c_auth", "src/auth/**")],
+            "relationships": []}
+        path = os.path.join(d, "m.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(model, f)
+        self.assertEqual(run("generate_code_level.py", path, "--root", d).returncode, 0)
+        r = run("find_overlaps.py", path, "--root", d)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(path, encoding="utf-8") as f:
+            m = json.load(f)
+        return m, {e["id"]: e["name"] for e in m["elements"]}
+
+    def kinds(self, m, names, kind):
+        return [sorted(names[i] for i in f["elements"]) for f in m["findings"] if f["kind"] == kind]
+
+    def test_near_duplicate_across_components_with_renamed_variables(self):
+        with tempfile.TemporaryDirectory() as d:
+            m, names = self.setup_repo(d)
+            dup = self.kinds(m, names, "duplicate")
+            self.assertIn(["summariseOrder()", "summarizeCart()"], dup)
+            self.assertEqual(len(dup), 1)  # tiny and unrelated functions are not flagged
+            f = next(f for f in m["findings"] if f["kind"] == "duplicate")
+            self.assertGreaterEqual(f["score"], 0.85)
+            self.assertTrue(f["evidence"] and f["summary"])
+
+    def test_same_words_different_order_is_a_similar_name(self):
+        with tempfile.TemporaryDirectory() as d:
+            m, names = self.setup_repo(d)
+            self.assertIn(["todayUtc()", "utcToday()"], self.kinds(m, names, "similar_name"))
+
+    def test_two_auth_mechanisms_are_reported_with_evidence(self):
+        with tempfile.TemporaryDirectory() as d:
+            m, _ = self.setup_repo(d)
+            f = next(f for f in m["findings"] if f["kind"] == "multiple_mechanisms" and f["concern"] == "authentication")
+            self.assertEqual(sorted(x["mechanism"] for x in f["mechanisms"]), ["JWT (jsonwebtoken)", "Supabase Auth"])
+            self.assertTrue(all(x["evidence"][0]["file"].startswith("src/auth/") for x in f["mechanisms"]))
+
+    def test_rerun_replaces_findings_and_model_stays_valid(self):
+        with tempfile.TemporaryDirectory() as d:
+            m, _ = self.setup_repo(d)
+            path = os.path.join(d, "m.json")
+            n = len(m["findings"])
+            self.assertEqual(run("find_overlaps.py", path, "--root", d).returncode, 0)
+            with open(path, encoding="utf-8") as f:
+                self.assertEqual(len(json.load(f)["findings"]), n)
+            self.assertEqual(run("validate_model.py", path).returncode, 0)
+
+
 class ExportTests(unittest.TestCase):
     def test_mermaid(self):
         with tempfile.TemporaryDirectory() as d:

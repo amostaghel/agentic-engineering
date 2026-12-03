@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""Overlap analysis: find duplicated and competing code in a c4-model.json and write `findings` into it.
+
+Run generate_code_level.py first (it creates the code elements), ideally find_calls.py too.
+
+Finding kinds:
+  duplicate           two functions/methods whose bodies have (almost) the same structure, even with renamed
+                      variables. `score` is the Jaccard similarity of 4-token shingles (default threshold 0.85).
+  similar_name        functions whose names use the same words in a different order or spelling
+                      (todayUtc / utcToday): often two helpers for one job.
+  multiple_mechanisms one concern (authentication, HTTP client, state, data access, validation, dates,
+                      logging) implemented through two or more libraries or approaches, with file:line evidence.
+
+These are leads for a human to judge, not verdicts: a duplicate may be deliberate, two auth mechanisms may be
+a migration in progress. Each finding says what was matched so it can be checked in a minute.
+
+Usage:
+  find_overlaps.py MODEL.json --root REPO [--min-score 0.85] [--min-tokens 40] [-o OUT.json]
+Re-running replaces earlier findings. Python stdlib only.
+"""
+import argparse
+import json
+import os
+import re
+import sys
+from collections import Counter, defaultdict
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import scan_symbols as sc  # noqa: E402
+from find_calls import Finder  # noqa: E402
+
+TOKEN = re.compile(r"[A-Za-z_$][\w$]*|\d+(?:\.\d+)?|==|!=|<=|>=|=>|&&|\|\||\?\?|[^\s\w]")
+KEYWORDS = set("""if else elif for while do switch case break continue return yield await async function def class const let var new
+try catch finally except raise throw import from export default in of is not and or true false null undefined None True False
+self this typeof instanceof void with as lambda pass fn func go defer range map struct interface type package public private
+static final int string bool float""".split())
+
+CONCERNS = {
+    "authentication": {
+        "JWT (jsonwebtoken)": r"jsonwebtoken|\bjwt\.(?:sign|verify|decode)|\bjwtVerify\b|from ['\"]jose['\"]",
+        "Supabase Auth": r"\.auth\.(?:signIn\w*|signUp|getUser|getSession|signOut|admin\.)",
+        "Passport": r"\bpassport\b",
+        "NextAuth": r"next-auth",
+        "Firebase Auth": r"firebase/auth",
+        "Clerk": r"@clerk/",
+        "Auth0": r"auth0",
+        "Server sessions": r"express-session|cookie-session|flask_login|django\.contrib\.auth",
+    },
+    "HTTP client": {
+        "axios": r"from ['\"]axios['\"]|require\(['\"]axios['\"]\)",
+        "fetch": r"(?<![\w.])fetch\(",
+        "got / ky / superagent": r"from ['\"](?:got|ky|superagent|node-fetch)['\"]",
+        "requests (Python)": r"^\s*import requests|^\s*from requests import",
+        "httpx / aiohttp (Python)": r"^\s*import (?:httpx|aiohttp)|^\s*from (?:httpx|aiohttp) import",
+    },
+    "state management": {
+        "Redux": r"from ['\"](?:redux|@reduxjs/toolkit|react-redux)['\"]",
+        "Zustand": r"from ['\"]zustand",
+        "MobX": r"from ['\"]mobx",
+        "Recoil / Jotai": r"from ['\"](?:recoil|jotai)['\"]",
+        "React Query": r"from ['\"](?:@tanstack/react-query|react-query)['\"]",
+        "React Context": r"\bcreateContext\(",
+    },
+    "data access": {
+        "Prisma": r"@prisma/client",
+        "TypeORM / Sequelize": r"from ['\"](?:typeorm|sequelize)['\"]",
+        "Drizzle / Knex": r"from ['\"](?:drizzle-orm|knex)['\"]",
+        "Supabase client": r"@supabase/supabase-js",
+        "Mongoose": r"from ['\"]mongoose['\"]",
+        "Raw SQL (pg)": r"from ['\"]pg['\"]|require\(['\"]pg['\"]\)",
+        "SQLAlchemy": r"\bsqlalchemy\b",
+    },
+    "validation": {
+        "zod": r"from ['\"]zod['\"]",
+        "yup": r"from ['\"]yup['\"]",
+        "joi": r"from ['\"]joi['\"]",
+        "ajv": r"from ['\"]ajv['\"]",
+        "class-validator": r"class-validator",
+        "pydantic": r"\bpydantic\b",
+    },
+    "dates": {
+        "moment": r"from ['\"]moment['\"]",
+        "dayjs": r"from ['\"]dayjs['\"]",
+        "date-fns": r"from ['\"]date-fns",
+        "luxon": r"from ['\"]luxon['\"]",
+    },
+    "logging": {
+        "winston": r"from ['\"]winston['\"]",
+        "pino": r"from ['\"]pino['\"]",
+        "bunyan": r"from ['\"]bunyan['\"]",
+        "Python logging": r"^\s*import logging",
+        "loguru": r"\bloguru\b",
+    },
+}
+
+
+def words(name):
+    spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", name.replace("_", " "))
+    return [w.lower() for w in re.split(r"[^A-Za-z0-9]+", spaced) if w]
+
+
+def stem(w):
+    return w[:-1] if len(w) > 3 and w.endswith("s") else w
+
+
+def abstract(tokens):
+    return ["N" if t[0].isdigit() else t if (t in KEYWORDS or not (t[0].isalpha() or t[0] in "_$")) else "ID" for t in tokens]
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("model")
+    ap.add_argument("--root", default=os.getcwd())
+    ap.add_argument("--min-score", type=float, default=0.85)
+    ap.add_argument("--min-tokens", type=int, default=40)
+    ap.add_argument("-o", "--out")
+    a = ap.parse_args()
+    root = os.path.abspath(a.root)
+    with open(a.model, encoding="utf-8") as f:
+        model = json.load(f)
+
+    fd = Finder(model, root)
+    fd.build_symbols()
+    if not fd.syms:
+        print("ERROR: no code elements matched to source symbols. Run generate_code_level.py first.", file=sys.stderr)
+        return 1
+    findings = []
+    name_of = {e["id"]: e["name"] for e in model["elements"]}
+
+    def ev(s):
+        return {"file": s["file"], "line": s["line"]}
+
+    # ---- duplicates ----
+    fns = [s for s in fd.syms if s["kind"] in ("function", "method")]
+    shingles, toks = {}, {}
+    for s in fns:
+        _, slines, _ = fd.text(s["file"])
+        body = "\n".join(slines[s["line"]:s["end"]])  # body without the signature line
+        t = abstract(TOKEN.findall(body))
+        if len(t) < a.min_tokens:
+            continue
+        toks[s["id"]] = len(t)
+        shingles[s["id"]] = {hash(tuple(t[i:i + 4])) for i in range(len(t) - 3)}
+    index = defaultdict(list)
+    for sid, sh in shingles.items():
+        for h in sh:
+            index[h].append(sid)
+    by_id = {s["id"]: s for s in fd.syms}
+    shared = Counter()
+    for h, ids in index.items():
+        if 1 < len(ids) <= 30:
+            for i in range(len(ids)):
+                for j in range(i + 1, len(ids)):
+                    shared[(ids[i], ids[j])] += 1
+    for (x, y), n in shared.items():
+        sx, sy = by_id[x], by_id[y]
+        if sx["file"] == sy["file"] and (sx["line"] <= sy["line"] <= sx["end"] or sy["line"] <= sx["line"] <= sy["end"]):
+            continue
+        score = n / (len(shingles[x]) + len(shingles[y]) - n)
+        if score >= a.min_score:
+            findings.append({"kind": "duplicate", "score": round(score, 2), "elements": sorted([x, y]),
+                             "summary": f"{name_of[x]} and {name_of[y]} have almost the same body ({round(score * 100)}% similar structure, ~{max(toks[x], toks[y])} tokens)"
+                                        + (" in different components" if sx["comp"] != sy["comp"] else ""),
+                             "evidence": [ev(sx), ev(sy)]})
+
+    # ---- similar names ----
+    groups = defaultdict(list)
+    for s in fns:
+        w = [stem(x) for x in words(s["short"])]
+        if len(w) >= 2:
+            groups[tuple(sorted(w))].append(s)
+    for key, ss in groups.items():
+        if len({x["short"].lower() for x in ss}) < 2 or len(ss) > 6:
+            continue
+        ids = sorted(x["id"] for x in ss)
+        findings.append({"kind": "similar_name", "score": 1.0, "elements": ids,
+                         "summary": "Same words in different form: " + ", ".join(sorted({name_of[i] for i in ids})) + ". Possibly two helpers for one job.",
+                         "evidence": [ev(x) for x in ss]})
+
+    # ---- multiple mechanisms per concern ----
+    comp_of_file = {}
+    for s in fd.syms:
+        comp_of_file.setdefault(s["file"], s["comp"])
+    for concern, mechs in CONCERNS.items():
+        found = {}
+        for f in sorted(fd.files):
+            if sc.TEST_RE.search(f):
+                continue
+            with open(fd.files[f], encoding="utf-8", errors="replace") as fh:
+                lines = fh.read().split("\n")
+            for name, rx in mechs.items():
+                c = re.compile(rx)
+                for i, ln in enumerate(lines, 1):
+                    if len(ln) < 400 and c.search(ln) and not ln.lstrip().startswith(("//", "#", "*")):
+                        d = found.setdefault(name, {"mechanism": name, "files": 0, "evidence": [], "components": set()})
+                        d["files"] += 1
+                        if len(d["evidence"]) < 3:
+                            d["evidence"].append({"file": f, "line": i})
+                        if comp_of_file.get(f):
+                            d["components"].add(comp_of_file[f])
+                        break
+        if len(found) >= 2:
+            ms = sorted(found.values(), key=lambda d: -d["files"])
+            for d in ms:
+                d["components"] = sorted(d["components"])
+            findings.append({"kind": "multiple_mechanisms", "concern": concern, "score": 1.0, "elements": [],
+                             "summary": f"{len(ms)} ways of doing {concern}: " + ", ".join(f"{d['mechanism']} ({d['files']} file(s))" for d in ms),
+                             "mechanisms": ms, "evidence": [d["evidence"][0] for d in ms]})
+
+    order = {"multiple_mechanisms": 0, "duplicate": 1, "similar_name": 2}
+    findings.sort(key=lambda f: (order[f["kind"]], -f["score"], f["summary"]))
+    for i, f in enumerate(findings, 1):
+        f["id"] = f"f{i}"
+    model["findings"] = findings
+    out = a.out or a.model
+    with open(out, "w", encoding="utf-8") as fh:
+        json.dump(model, fh, indent=2, ensure_ascii=False)
+        fh.write("\n")
+
+    c = Counter(f["kind"] for f in findings)
+    print(f"{len(findings)} findings: {c['multiple_mechanisms']} concerns with several mechanisms, {c['duplicate']} near-duplicate pairs, {c['similar_name']} similar-name groups")
+    for f in findings:
+        if f["kind"] == "multiple_mechanisms" or f["score"] >= 0.95:
+            print(f"  [{f['kind']}] {f['summary']}")
+    print(f"wrote {out}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
