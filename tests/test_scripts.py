@@ -1791,5 +1791,42 @@ class ExportTests(unittest.TestCase):
             self.assertEqual(html.count("</script>"), 2)
 
 
+class SkillPackagingTests(unittest.TestCase):
+    ROOT = __import__("pathlib").Path(__file__).resolve().parent.parent
+    FORBIDDEN = ("mcp__", "sherpa-b", "shb_telemetry", "{{PATH.", "{{MCP", "MCP_FULL")
+
+    def skills(self):
+        return sorted(p.parent for p in (self.ROOT / "skills").glob("*/SKILL.md"))
+
+    def test_frontmatter_names_match_folders(self):
+        for d in self.skills():
+            head = (d / "SKILL.md").read_text(encoding="utf-8").split("---")[1]
+            self.assertIn("name: " + d.name + "\n", head, d.name)
+            self.assertIn("description:", head, d.name)
+
+    def test_workflow_skills_are_standalone(self):
+        for name in ("ideation", "begin-coding", "review-my-code", "finish-coding"):
+            for f in (self.ROOT / "skills" / name).rglob("*"):
+                if f.is_file():
+                    text = f.read_text(encoding="utf-8")
+                    for bad in self.FORBIDDEN:
+                        self.assertNotIn(bad, text, f"{f.name} mentions {bad}")
+
+    def test_read_file_targets_exist(self):
+        import re
+        for name in ("ideation", "begin-coding", "review-my-code", "finish-coding"):
+            d = self.ROOT / "skills" / name
+            text = (d / "workout.yaml").read_text(encoding="utf-8")
+            for m in re.finditer(r'^\s+(?:path|template): "([^"]+)"', text, re.M):
+                self.assertTrue((d / m.group(1)).exists(), f"{name}: missing {m.group(1)}")
+
+    def test_manifests_agree(self):
+        import json
+        plug = json.loads((self.ROOT / ".claude-plugin/plugin.json").read_text())
+        mk = json.loads((self.ROOT / ".claude-plugin/marketplace.json").read_text())
+        self.assertEqual(plug["name"], mk["plugins"][0]["name"])
+        self.assertEqual(plug["version"], mk["plugins"][0]["version"])
+
+
 if __name__ == "__main__":
     unittest.main()

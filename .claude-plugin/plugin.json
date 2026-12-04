@@ -1,7 +1,7 @@
 {
-  "name": "c4-explorer",
-  "description": "Map any codebase into one evidence-backed C4 model and explore it level by level in an offline, click-through HTML viewer. Exports Mermaid and Structurizr DSL.",
-  "version": "0.2.0",
+  "name": "agentic-engineering",
+  "description": "Agentic engineering workshop toolkit: Ideate, Begin Coding, Review My Code and Finish Coding workflows, plus C4 Explorer, which maps any codebase into an offline click-through architecture model with built-in checks.",
+  "version": "0.3.0",
   "license": "MIT",
   "author": {
     "name": "amostaghel"
@@ -9,11 +9,14 @@
   "homepage": "https://github.com/amostaghel/c4-explorer",
   "repository": "https://github.com/amostaghel/c4-explorer",
   "keywords": [
-    "c4",
     "architecture",
-    "diagrams",
+    "c4",
     "code-review",
+    "diagrams",
+    "documentation",
     "security",
-    "documentation"
+    "tdd",
+    "workflow",
+    "workshop"
   ]
 }

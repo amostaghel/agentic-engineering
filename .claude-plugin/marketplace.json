@@ -1,15 +1,15 @@
 {
-  "name": "c4-explorer-marketplace",
+  "name": "agentic-engineering-marketplace",
   "owner": {
     "name": "amostaghel"
   },
   "plugins": [
     {
-      "name": "c4-explorer",
+      "name": "agentic-engineering",
       "source": "./",
-      "description": "Interactive C4 architecture explorer skill: scan a codebase, build one model, click through every level.",
-      "version": "0.2.0"
+      "description": "Ideate, Begin Coding, Review My Code, Finish Coding, and C4 Explorer.",
+      "version": "0.3.0"
     }
   ],
-  "description": "Claude Code skill that maps a codebase into one evidence-backed C4 model with an offline click-through viewer and built-in architecture, security, performance and quality checks."
+  "description": "Agentic engineering workshop toolkit: four coding workflows (/ideation, /begin-coding, /review-my-code, /finish-coding) and the C4 Explorer architecture skill."
 }

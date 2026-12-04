@@ -1,3 +1,19 @@
+# Agentic Engineering toolkit
+
+A Claude Code plugin for the [agentic engineering workshop](https://sherpa-b.com/workshops/agentic-engineering/). It has four coding workflows and C4 Explorer.
+
+## Commands
+
+| Command | What it does | Needs |
+|---|---|---|
+| `/ideation` | frame the change you want to make, explore how to build it, plan how to validate it | nothing |
+| `/begin-coding` | pick a GitHub issue, create a branch, write tests first, implement | git repo, GitHub remote, `gh auth login` |
+| `/review-my-code` | review your own changes against quality guidelines before asking for review | git repo with commits |
+| `/finish-coding` | update specs, file follow-ups, clean up, mark the PR ready | git repo, GitHub remote, `gh` |
+| `/c4-explorer` | map the codebase into a click-through C4 model (also starts from a plain request) | Python 3 |
+
+The four workflows run only when you type them. Commands also work with the plugin name in front, for example `/agentic-engineering:ideation`.
+
 # C4 Explorer
 
 A Claude Code skill that maps a codebase into **one** evidence-backed C4 model and lets you **click through every level** (system context → containers → components → code) in an offline HTML viewer. On top of the map it runs a set of checks (duplicated code, security, performance, dependencies, history and more) and shows the results next to the boxes they are about.
@@ -8,7 +24,7 @@ You need [Claude Code](https://claude.com/claude-code) and Python 3 on your PATH
 
 ```
 /plugin marketplace add amostaghel/c4-explorer
-/plugin install c4-explorer@c4-explorer-marketplace
+/plugin install agentic-engineering@agentic-engineering-marketplace
 ```
 
 Then, in any repo, ask Claude: **"Document this codebase as an interactive C4 architecture model I can click through, and tell me what problems it finds."**
