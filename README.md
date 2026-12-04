@@ -23,7 +23,7 @@ A Claude Code skill that maps a codebase into **one** evidence-backed C4 model a
 You need [Claude Code](https://claude.com/claude-code) and Python 3 on your PATH (`python3`, or `python` / `py -3` on Windows). Nothing else: no Docker, Java or npm.
 
 ```
-/plugin marketplace add amostaghel/c4-explorer
+/plugin marketplace add amostaghel/agentic-engineering
 /plugin install agentic-engineering@agentic-engineering-marketplace
 ```
 
