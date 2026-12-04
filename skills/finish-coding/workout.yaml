@@ -1,0 +1,272 @@
+name: "Finish Coding"
+status: active
+description: "finalize your PR with spec updates, follow-up issues, and code cleanup, then mark it ready for review"
+type: "premium"
+initial_state: "verify_context"
+
+workout_execution_instructions: |
+  Execute this workout by following the ASD (Acquire-Shape-Deliver) pattern:
+
+  1. **Create detailed todo list**: Break down each state into specific actionable tasks based on the acquire/shape/deliver operations
+  2. **Execute sequentially**: Process states in order starting from initial_state
+  3. **Follow ASD within each state**:
+     - **Acquire**: Gather all needed data into working memory (MCP calls, file reads, user input)
+     - **Shape**: Transform and process data within working memory (prompt execution, conditions, calculations)
+     - **Deliver**: Persist results from working memory (file writes, MCP updates, user output)
+  4. **Validate with user**: Use user_context fields to confirm progress and validate outputs
+  5. **Handle errors**: Follow on_error strategies and required flags for robust execution
+  6. **Track progress**: Log activities as specified in logistics sections
+  7. **Transition states**: Move to on_success state or 'done' when complete
+
+  Each operation should store/retrieve data using the specified retention_policy to maintain proper memory management across the workout execution.
+
+states:
+  verify_context:
+    goal: "Confirm feature branch and identify issue number"
+    acquire:
+      - operation: bash_command
+        retention_policy:
+          read_from: persistent
+          write_to: working
+        command: "git rev-parse --abbrev-ref HEAD"
+        store_as: "current_branch"
+        instruction: "Get current branch name."
+      - operation: bash_command
+        retention_policy:
+          read_from: persistent
+          write_to: working
+        command: "gh pr view --json number,title,body,isDraft"
+        store_as: "pr_details"
+        instruction: "Get current branch's PR details."
+        required: true
+        on_error: fail
+    shape:
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: working
+        store_as: "issue_number"
+        instruction: "Extract issue number from pr_details.body or current_branch name (look for '#N' or 'issue-N' pattern). Store as issue_number."
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: working
+        store_as: "context_verified"
+        instruction: "Verify pr_details.isDraft is true. If not draft, warn user 'PR is already marked ready'. Set context_verified=true if draft, false otherwise."
+    deliver:
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: stdout
+        instruction: "✓ On branch '{{current_branch}}', PR #{{pr_details.number}} (draft). Working on issue #{{issue_number}}."
+    user_context:
+      provides: "None"
+      receives: "Confirmation of context"
+    on_success: "check_specs"
+
+  check_specs:
+    goal: "Review commits and check if specs need updates"
+    acquire:
+      - operation: bash_command
+        retention_policy:
+          read_from: persistent
+          write_to: working
+        command: 'BASE=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed "s|^origin/||"); BASE=${BASE:-main}; git log --oneline "$BASE"..HEAD'
+        store_as: "branch_commits"
+        instruction: "Get commits in this branch."
+      - operation: bash_command
+        retention_policy:
+          read_from: persistent
+          write_to: working
+        command: 'BASE=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed "s|^origin/||"); BASE=${BASE:-main}; git diff "$BASE"..HEAD'
+        store_as: "branch_diff"
+        instruction: "Get complete diff for this branch."
+      - operation: task
+        retention_policy:
+          read_from: working
+          write_to: working
+        store_as: "spec_analysis"
+        instruction: "Use sub-agent to analyze spec updates needed. Sub-agent should: 1) Read all files in specs/ directory. 2) Review branch_commits and branch_diff to understand what changed. 3) Identify which specs (if any) are directly related to the code changes. 4) If no directly related specs exist, suggest creating a new spec doc (propose filename and outline). 5) Return: {needs_updates: boolean, needs_new_spec: boolean, new_spec_suggestion: {filename: string, outline: string}, specs_to_update: [file paths], recommended_changes: {file: string, changes: string}[]}."
+    shape:
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: working
+        store_as: "user_spec_decision"
+        instruction: "If spec_analysis.needs_new_spec is true, show new_spec_suggestion and ask user 'No directly related spec found. Create new spec: {{new_spec_suggestion.filename}}? (yes/no)'. Else if spec_analysis.needs_updates is true, show recommended changes and ask user 'Update these specs? (yes/no)'. If neither, show 'No spec updates needed' and set user_spec_decision={action: 'none'}. Store decision as {action: 'create_new'|'update_existing'|'none', details: object}."
+    deliver:
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: working
+        store_as: "spec_updates_made"
+        instruction: "If user_spec_decision.action is 'create_new', discuss with user and create new spec file at specs/{{new_spec_suggestion.filename}} with content based on outline. Then commit. If action is 'update_existing', discuss with user and apply spec updates to recommended files. Then commit. Use commit message: 'docs: update specs for issue #{{issue_number}}'. Always include git push. Set spec_updates_made=true if any action taken, false otherwise."
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: stdout
+        instruction: "{{#if spec_updates_made}}✓ Specs updated and committed.{{else}}✓ No spec updates needed.{{/if}}"
+    user_context:
+      provides: "Decision on spec updates"
+      receives: "Spec analysis and recommendations"
+    on_success: "create_followups"
+
+  create_followups:
+    goal: "Identify and create follow-up issues"
+    acquire:
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: working
+        store_as: "followup_items"
+        instruction: "Ask user: 'Did you discover any follow-up work during implementation? (technical debt, edge cases, future enhancements, optimizations)'. Capture list of items or 'none'."
+    shape:
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: working
+        store_as: "approved_followups"
+        instruction: "If followup_items exist, discuss with user which should become GitHub issues vs. just notes. Store approved items as array of {title: string, description: string}."
+    deliver:
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: working
+        store_as: "followup_results"
+        instruction: "For each item in approved_followups, create GitHub issue: 'gh issue create --title \"{{title}}\" --body \"{{description}}\n\nFollow-up from #{{issue_number}}\"'. Store created issue numbers. If no followups, set followup_results=[]."
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: stdout
+        instruction: "{{#if followup_results.length > 0}}✓ Created {{followup_results.length}} follow-up issue(s).{{else}}✓ No follow-ups needed.{{/if}}"
+    user_context:
+      provides: "Follow-up items to create"
+      receives: "Discussion of follow-up work"
+    on_success: "review_cleanup"
+
+  review_cleanup:
+    goal: "Identify temporary code, fallbacks, and debug artifacts for review"
+    acquire:
+      - operation: bash_command
+        retention_policy:
+          read_from: persistent
+          write_to: working
+        command: 'BASE=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed "s|^origin/||"); BASE=${BASE:-main}; git diff "$BASE"..HEAD'
+        store_as: "branch_diff"
+        instruction: "Get complete diff for code cleanup review."
+      - operation: task
+        retention_policy:
+          read_from: working
+          write_to: working
+        store_as: "cleanup_analysis"
+        instruction: "Use sub-agent to scan branch_diff for code that might need cleanup. Search for: 1) **Legacy compatibility**: backward compatibility shims, version checks, deprecated API usage, old parameter support (e.g., accepting both old and new formats). 2) **Silent fallbacks**: try-catch blocks that suppress errors, default values masking missing data, optional chaining that hides problems, any '|| fallback' patterns. 3) **Temporary/auxiliary files**: .tmp files, .bak files, test fixtures not in test directories, scratch files, commented-out code blocks. 4) **Debug logging**: console.log/console.debug, verbose logging added for troubleshooting, log statements with 'TODO', 'TEMP', 'DEBUG' prefixes. Return: {found_items: [{type: 'legacy'|'fallback'|'temp_file'|'debug_log', file: string, line_range: string, code_snippet: string, reasoning: string}], summary: string}. If nothing found, return empty array."
+    shape:
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: working
+        store_as: "cleanup_decision"
+        instruction: "If cleanup_analysis.found_items is not empty, present to user: 'Found {{found_items.length}} potential cleanup item(s):\n\n{{#each found_items}}{{@index}}. [{{type}}] {{file}}:{{line_range}}\n   {{code_snippet}}\n   Reason: {{reasoning}}\n\n{{/each}}Review these items. Which should be removed/cleaned? Reply with item numbers to clean (e.g., \"1,3,4\") or \"none\" or \"all\".' Capture user response. If nothing found, set cleanup_decision={action: 'none', items: []}."
+    deliver:
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: working
+        store_as: "cleanup_results"
+        instruction: "Based on cleanup_decision, discuss with user and remove/clean the selected items. Make edits to the identified files. After changes, commit with message: 'chore: clean up temporary code and debug artifacts for #{{issue_number}}'. Then push. Store cleanup_results={cleaned: boolean, count: number}."
+        required: false
+        on_error: continue
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: stdout
+        instruction: "{{#if cleanup_results.cleaned}}✓ Cleaned up {{cleanup_results.count}} item(s).{{else}}✓ No cleanup needed.{{/if}}"
+    user_context:
+      provides: "Decision on which items to clean up"
+      receives: "List of potential cleanup items"
+    on_success: "finalize_pr"
+
+  finalize_pr:
+    goal: "Update PR title and description, then mark ready for review"
+    acquire:
+      - operation: bash_command
+        retention_policy:
+          read_from: persistent
+          write_to: working
+        command: "gh issue view {{issue_number}} --json title,body"
+        store_as: "issue_details"
+        instruction: "Fetch original issue details."
+        required: false
+        on_error: continue
+    shape:
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: working
+        store_as: "pr_title"
+        instruction: "Generate clean PR title by removing 'WIP:' prefix from pr_details.title if present. If title starts with 'WIP:', remove it and trim whitespace. Store as pr_title."
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: working
+        store_as: "pr_description"
+        instruction: "Generate comprehensive PR description with sections: ## Summary (1-2 sentences of what changed), ## Changes (bullet list from branch_commits and branch_diff), ## Test Plan (what was tested), ## Closes (MUST include 'Closes #{{issue_number}}' on its own line to auto-close the issue). Reference issue_details if available for context. Ensure the 'Closes #{{issue_number}}' keyword is clearly visible for GitHub auto-linking."
+    deliver:
+      - operation: bash_command
+        retention_policy:
+          read_from: working
+          write_to: working
+        command: "gh pr edit {{pr_details.number}} --title '{{pr_title}}' --body '{{pr_description}}'"
+        store_as: "pr_update_result"
+        instruction: "Update PR title (remove WIP) and description (ensure Closes #{{issue_number}} is included)."
+        required: true
+        on_error: fail
+      - operation: bash_command
+        retention_policy:
+          read_from: working
+          write_to: working
+        command: "gh pr ready {{pr_details.number}}"
+        store_as: "pr_ready_result"
+        instruction: "Mark PR as ready for review."
+        required: true
+        on_error: fail
+      - operation: bash_command
+        retention_policy:
+          read_from: persistent
+          write_to: working
+        command: "gh pr view {{pr_details.number}} --json url"
+        store_as: "pr_url"
+        instruction: "Get PR URL."
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: stdout
+        instruction: "✓ PR ready for review: {{pr_url.url}}\n\nNext steps: Request review from teammates or merge if you have approval."
+    user_context:
+      provides: "None"
+      receives: "PR URL and next steps"
+    on_success: "done"
+
+  done:
+    goal: "Work finalized"
+    acquire: []
+    shape:
+      - operation: prompt_execution
+        instruction: |
+          Output exactly this text, nothing else:
+          ==============================
+          ====== FINISH CODING: FINISHED
+          ==============================
+        retention_policy:
+          read_from: working
+          write_to: working
+    deliver:
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: stdout
+        instruction: "Work finalized for issue #{{issue_number}}. PR #{{pr_details.number}} is ready for review."
+    user_context:
+      provides: "None"
+      receives: "Completion summary"
+    on_success: "done"

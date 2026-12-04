@@ -1,0 +1,10 @@
+prose:
+  artifact: "problem_definition.md"
+  path: "reports/{{feature_slug}}/"
+  sections:
+    - name: "assumptions_analysis"
+      subsections:
+        - name: "Initial Assumptions Identified"
+          description: "Numbered list of assumptions about the process"
+        - name: "Flexible Assumptions"
+          description: "Bullet list of assumptions that can be relaxed or modified, opportunities for autonomy"

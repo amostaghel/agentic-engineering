@@ -1,0 +1,246 @@
+name: "Begin Coding"
+status: active
+description: "select the right issue to work on, create a branch, write tests first, and implement the solution"
+type: "premium"
+initial_state: "select_issue_and_setup_for_work"
+
+workout_execution_instructions: |
+  Execute this workout by following the ASD (Acquire-Shape-Deliver) pattern:
+
+  1. **Create detailed todo list**: Break down each state into specific actionable tasks based on the acquire/shape/deliver operations
+  2. **Execute sequentially**: Process states in order starting from initial_state
+  3. **Follow ASD within each state**:
+     - **Acquire**: Gather all needed data into working memory (MCP calls, file reads, user input)
+     - **Shape**: Transform and process data within working memory (prompt execution, conditions, calculations)
+     - **Deliver**: Persist results from working memory (file writes, MCP updates, user output)
+  4. **Validate with user**: Use user_context fields to confirm progress and validate outputs
+  5. **Handle errors**: Follow on_error strategies and required flags for robust execution
+  6. **Track progress**: Log activities as specified in logistics sections
+  7. **Transition states**: Move to on_success state or 'done' when complete
+
+  Each operation should store/retrieve data using the specified retention_policy to maintain proper memory management across the workout execution.
+
+states:
+  select_issue_and_setup_for_work:
+    goal: "Identify which issue to work on and verify it's ready"
+    acquire:
+      - operation: prompt_execution
+        retention_policy:
+          read_from: stdin
+          write_to: working
+        store_as: "known_issue_response"
+        instruction: "Ask user: 'Do you already know which issue number you want to work on? (Enter issue number, or press Enter to see priority list)'. Capture response."
+      - operation: bash_command
+        retention_policy:
+          read_from: persistent
+          write_to: working
+        command: "gh issue list --state open --limit 10 --json number,title,labels,createdAt"
+        store_as: "prioritized_issues"
+        instruction: "Get open issues to choose from. Only execute if known_issue_response is empty."
+      - operation: bash_command
+        retention_policy:
+          read_from: persistent
+          write_to: working
+        command: "gh pr list --state open --draft --json number,headRefName,updatedAt"
+        store_as: "draft_prs"
+        instruction: "Get all draft PRs to identify issues being worked on. Extract issue numbers from branch names (pattern: feature/issue-N-* or fix/issue-N-*)."
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: working
+        store_as: "selected_issue_id"
+        instruction: "If known_issue_response contains an issue number, use that as selected_issue_id. Otherwise: Filter prioritized_issues to exclude issues that have draft PRs (someone is already working on them). Present to user: 'Open issues available to work on: [for each: issue number, title, labels]'. Capture user's selection as selected_issue_id."
+      - operation: bash_command
+        retention_policy:
+          read_from: persistent
+          write_to: working
+        command: "gh issue view {{selected_issue_id}} --json title,body,labels,assignees,state"
+        store_as: "issue_details"
+        instruction: "Fetch full issue details from GitHub."
+      - operation: bash_command
+        retention_policy:
+          read_from: persistent
+          write_to: working
+        command: "git branch --list"
+        store_as: "existing_branches"
+        instruction: "Get list of existing branches."
+    shape:
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: working
+        store_as: "branch_name"
+        instruction: "Generate branch name: 'feature/issue-{{selected_issue_id}}-{{slug}}' (or 'fix/' if issue has 'bug' label). Use 2-3 word kebab-case slug from issue title. If matching branch already exists in existing_branches, use that instead."
+    deliver:
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: stdout
+        instruction: "Summarize: Working on #{{selected_issue_id}}, branch {{branch_name}}."
+      - operation: bash_command
+        retention_policy:
+          read_from: working
+          write_to: working
+        command: "git checkout {{branch_name}} 2>&1 || git checkout -b {{branch_name}}"
+        store_as: "checkout_result"
+        instruction: "Switch to existing branch or create new branch."
+        required: true
+        on_error: fail
+      - operation: bash_command
+        retention_policy:
+          read_from: working
+          write_to: working
+        command: "git commit --allow-empty -m 'chore: start work on issue #{{selected_issue_id}}' && git push -u origin {{branch_name}}"
+        store_as: "push_result"
+        instruction: "Create empty commit and push branch to enable draft PR creation."
+        required: true
+        on_error: fail
+      - operation: bash_command
+        retention_policy:
+          read_from: working
+          write_to: working
+        command: 'gh pr create --draft --title "WIP: {{issue_details.title}}" --body "Working on #{{selected_issue_id}}\n\n- [ ] Write tests\n- [ ] Implement solution\n- [ ] Update docs"'
+        store_as: "pr_url"
+        instruction: "Create draft PR to signal work in progress."
+        required: true
+        on_error: fail
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: stdout
+        instruction: "Confirm: Branch {{branch_name}} created, draft PR created at {{pr_url}}."
+    user_context:
+      provides: "Issue selection, confirmation"
+      receives: "Available issues, issue details. Confirmation that environment is ready"
+    on_success: "plan_and_write_tests"
+
+  plan_and_write_tests:
+    goal: "Plan test strategy and write tests"
+    acquire:
+      - operation: task
+        retention_policy:
+          read_from: working
+          write_to: working
+        store_as: "code_state_review"
+        instruction: "Use sub-agent to review current code state. Based on issue_details.body, identify: 1) What code already exists vs what issue assumes? 2) What endpoints/functions/components are relevant? 3) What dependencies/patterns are in place? Sub-agent should read relevant files and return summary of current state vs issue assumptions."
+      - operation: task
+        retention_policy:
+          read_from: working
+          write_to: working
+        store_as: "test_patterns"
+        instruction: "Use sub-agent to review existing test structure. Sub-agent should find test files, analyze patterns (framework, setup, common utilities, naming conventions), and return summary of test patterns to follow."
+    shape:
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: working
+        store_as: "test_strategy"
+        instruction: "Based on issue_details.body and code_state_review, ask user what needs testing: authentication? edge cases? error handling? data validation? Push back on vague requirements. Propose test approach considering current code state. Get approval. Store approved plan."
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: working
+        store_as: "test_files"
+        instruction: "Based on test_strategy and test_patterns, generate test files following existing conventions. Store as {path: string, content: string}[]."
+    deliver:
+      - operation: file_write
+        retention_policy:
+          read_from: working
+          write_to: persistent
+        instruction: "Write each test file from test_files to disk."
+        required: true
+        on_error: fail
+      - operation: bash_command
+        retention_policy:
+          read_from: working
+          write_to: working
+        command: 'git add . && git commit -m "test: add tests for issue #{{selected_issue_id}}\n\n{{test_strategy}}"'
+        store_as: "test_commit_result"
+        instruction: "Stage test files and commit."
+        required: true
+        on_error: fail
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: stdout
+        instruction: "Confirm: Tests written and committed."
+    user_context:
+      provides: "Test requirements, approval"
+      receives: "Test strategy discussion, confirmation"
+    on_success: "implement_code"
+
+  implement_code:
+    goal: "Implement solution to pass tests"
+    acquire:
+      - operation: task
+        retention_policy:
+          read_from: working
+          write_to: working
+        store_as: "implementation_patterns"
+        instruction: "Use sub-agent to review existing implementation patterns. Based on test_files, identify relevant code areas. Sub-agent should analyze: 1) Architecture patterns (MVC, services, etc), 2) Common utilities/helpers, 3) Error handling patterns, 4) Code style conventions. Return summary of patterns to follow."
+    shape:
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: working
+        store_as: "implementation_files"
+        instruction: "Based on test_strategy and implementation_patterns, write implementation to pass tests. Store as {path: string, content: string}[]."
+    deliver:
+      - operation: file_write
+        retention_policy:
+          read_from: working
+          write_to: persistent
+        instruction: "Write each file from implementation_files to disk. Run tests iteratively until passing. Ask user to manually verify behavior. Iterate until confirmed."
+        required: true
+        on_error: fail
+      - operation: bash_command
+        retention_policy:
+          read_from: working
+          write_to: working
+        command: 'git add . && git commit -m "{{commit_prefix}}: implement issue #{{selected_issue_id}}\n\n{{implementation_summary}}\n\nCloses #{{selected_issue_id}}"'
+        store_as: "impl_commit_result"
+        instruction: "Stage files and commit. Use 'fix:' prefix if issue has 'bug' label, else 'feat:'."
+        required: true
+        on_error: fail
+      - operation: bash_command
+        retention_policy:
+          read_from: working
+          write_to: working
+        command: "git push"
+        store_as: "push_impl_result"
+        instruction: "Push to update draft PR."
+        required: false
+        on_error: continue
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: stdout
+        instruction: "Confirm: Implementation complete. Draft PR updated. Run /review-my-code for quality checks."
+    user_context:
+      provides: "Manual verification, approval"
+      receives: "Implementation and test results"
+    on_success: "done"
+
+  done:
+    goal: "Work complete, ready for review"
+    acquire: []
+    shape:
+      - operation: prompt_execution
+        instruction: |
+          Output exactly this text, nothing else:
+          ==============================
+          ====== BEGIN CODING: FINISHED
+          ==============================
+        retention_policy:
+          read_from: working
+          write_to: working
+    deliver:
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: stdout
+        instruction: "Final summary: Issue #{{selected_issue_id}} implemented with tests on branch {{branch_name}}. Draft PR: {{pr_url}}. Run /review-my-code to check quality and prepare for review."
+    user_context:
+      provides: "None"
+      receives: "Completion summary and next steps"
+    on_success: "done"

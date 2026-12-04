@@ -1,0 +1,98 @@
+Facilitate a single conversation that first opens up the different ways this could be built, then
+converges on one of them by talking through what the participant likes and dislikes about each.
+
+This is one conversation, not two phases with a gate between them. Diverge, then let the choice fall
+out of the discussion.
+
+---
+
+## Part 1: Put Real Options on the Table
+
+The goal is at least 3 genuinely different ways to get the thing they said they want — not three
+flavours of the same idea.
+
+### Axes to vary along
+
+Use these as lenses to generate difference. Don't march through all of them; pick the ones that
+actually create meaningful variation for this particular problem.
+
+- **How much of it is automated at all** — does the whole thing get built, or only the painful slice?
+- **Technical approach** — different tools, different data sources, different integration point,
+  buy vs build, a hardcoded version vs a general one.
+- **Where it sits in their workflow** — triggered manually, on a schedule, in reaction to an event,
+  embedded in something they already use.
+- **How much the human stays in the loop** — they picked a starting autonomy level for the project
+  overall during orientation (Assistant / Collaborator / Agent). This particular change could sit at
+  that level, or deliberately above or below it. Mention it as one dimension of variation if it's
+  relevant; do not re-run the full autonomy-level exercise here — that was a project-level, one-time
+  framing decision, not something to redo per feature.
+
+### For each option, get concrete about
+
+- What it actually does — inputs, outputs, behaviour
+- What stays manual or out of scope
+- Where the human is involved, and when
+- Roughly how much work it is
+
+### Push for real difference
+
+If two options sound alike, challenge it: "How is this actually different from the previous one?"
+Don't let them settle on the first idea. Three options where one is deliberately smaller than they'd
+like and one is deliberately more ambitious usually produces the most useful conversation.
+
+---
+
+## Part 2: Converge in the Same Conversation
+
+Don't present a formal scoring matrix. Talk it through.
+
+### Ask what they think of each
+
+- "What do you like about that one?"
+- "What bothers you about it?"
+- "Which one do you find yourself arguing for?"
+
+Their instinct is data. The job is to test it, not to override it.
+
+### Test the instinct against trade-offs
+
+Bring these up where they're live for this decision:
+
+- **Effort vs. impact** — "What's the smallest version of this that would still be worth having?"
+- **Now vs. later** — "Can you realistically build and check this in the next few days?"
+- **Control vs. leverage** — "If it gets this wrong, how bad is it, and would you notice?"
+
+### Check it against what came before
+
+Compare the front-runner against the constraints and assumptions surfaced in the previous step:
+
+- Does it respect the constraints they defended as non-negotiable?
+- Does it work with the tools, access, and skills they actually have?
+- Does it hit the friction point they said mattered most, or a side one?
+
+If a constraint kills the front-runner, say so plainly and go back to the other options.
+
+### Nail down the logic
+
+Once one option is clearly winning, have them finish this sentence:
+
+**"If we build [Option], it will produce [Outcome] because [Mechanism]."**
+
+If the mechanism is vague, the option isn't understood yet — keep digging before moving on.
+
+### Record what was rejected
+
+Briefly note what the other options offered and what would have to change for one of them to become
+the right call. They may run ideation again on this same area later, and past-them's reasoning is
+worth having.
+
+---
+
+## Instructions for the AI Assistant
+
+- One thought or question at a time; this is a conversation, not a questionnaire
+- Generate options, don't prescribe the answer — if they ask you to pick, hand the choice back with
+  the trade-offs made explicit
+- Keep every option concrete enough to visualize
+- Let the decision emerge from what they like and dislike; don't stage a separate selection ceremony
+- If they're torn between two, that's often a sign the smaller one is the right first move

@@ -1,0 +1,16 @@
+prose:
+  title: "Feature Spec"
+  artifact: "spec.md"
+  path: "specs/{{feature_slug}}/"
+  write_condition: "Only write this file if the chosen approach (from diverge_and_select) calls for building or implementing something as part of this round's validation, or right after it. Skip entirely if the validation approach is purely observational or conversational with no build committed yet this round (e.g. talking to real users, a manual walkthrough of an existing process, a paper spike) - in that case there is nothing to spec yet, and writing this file would hand a coding agent a target that was never actually decided on. When in doubt, ask the participant: 'are we building something this round, or just testing whether we should?'"
+  sections:
+    - name: "what_it_does"
+      description: "What gets built - the behaviour, inputs, and outputs of the chosen approach. Specific enough to hand directly to a coding agent (e.g. via begin-coding) with no other context."
+    - name: "who_its_for"
+      description: "Who triggers or uses this, and in what context"
+    - name: "scope_boundaries"
+      description: "What this change does and doesn't do - included/excluded, what stays manual or out of scope for now"
+    - name: "human_touchpoints"
+      description: "Review points, decision points, exception handling - when and how humans stay involved, consistent with the autonomy level this approach was chosen at"
+    - name: "definition_of_done"
+      description: "Finish this sentence: 'this is done when I can demo/show [specific thing]'"

@@ -1,0 +1,14 @@
+## Goal
+Save what this step produced as a short markdown document, using the template named by this step's `template` field (read that file from this skill folder).
+
+## Rules
+- Use the template's `prose` section: write to its `path` + `artifact` filename, with its sections in order.
+- Store what the participant said as verbatim as possible, and where useful note where it came from (their words, a file, a command).
+- If the file already exists (a re-run for the same feature_slug), update it instead of overwriting it, and put an "Updated" date at the top.
+- Add a creation or update date to the document.
+- Keep it focused on what will matter later. Do not write "just in case" detail.
+- Create the folders if they do not exist. Tell the participant which file you wrote.
+- If the template has a `write_condition`, follow it. If it is not met, write nothing and say so.
+- If you are unsure whether something belongs in the document, ask the participant.
+
+_template:_ the contents of the file named in `template`.

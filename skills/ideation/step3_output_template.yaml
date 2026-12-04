@@ -1,0 +1,18 @@
+prose:
+  artifact: "problem_definition.md"
+  path: "reports/{{feature_slug}}/"
+  sections:
+    - name: "options_considered"
+      description: "The distinct ways this could be built that were put on the table - for each: a short name, what it would actually do, how much the human stays in the loop, and what the participant liked and disliked about it. At least 3 genuinely different options, not variations of one."
+    - name: "selected_solution"
+      subsections:
+        - name: "solution_logic"
+          description: "If-Then-Because statement: If we build [Option], it will produce [Outcome] because [Mechanism]"
+        - name: "what_it_does"
+          description: "Concretely what gets built - the behaviour, inputs, and outputs of the chosen approach"
+        - name: "human_touchpoints"
+          description: "Review points, decision points, exception handling - when and how humans stay involved in this approach"
+        - name: "scope_boundaries"
+          description: "What this change does and doesn't do - included/excluded, and what stays manual for now"
+        - name: "why_not_the_others"
+          description: "Brief note on what the rejected options offered and under what conditions they'd become the better choice - so a later ideation session can revisit them"

@@ -1,0 +1,19 @@
+prose:
+  title: "Problem Definition"
+  artifact: "problem_definition.md"
+  path: "reports/{{feature_slug}}/"
+  sections:
+    - name: "problem_statement"
+      description: "1-2 sentence description of the gap between current state and desired state"
+    - name: "target_users"
+      description: "Who will use this solution - role, context, technical level, and specific needs"
+    - name: "current_state"
+      subsections:
+        - name: "user_process"
+          description: "Step-by-step description of how the process works today"
+        - name: "trigger"
+          description: "What initiates this process"
+        - name: "frequency"
+          description: "How often this process runs"
+        - name: "friction_points"
+          description: "Slowdowns, manual effort, and repetitive tasks causing problems"

@@ -1,0 +1,22 @@
+
+Help the user surface and challenge process assumptions to reveal new automation possibilities.
+
+## Instructions
+
+1. **Present the assumptions you identify** from their problem definition - be specific and direct
+2. **Challenge each assumption** with focused questions:
+   - "What evidence do we have that [assumption] is true?"
+   - "What would happen if [assumption] weren't true?"
+   - "Could an AI agent handle [aspect] with human oversight?"
+3. **Categorize the results** into three types:
+   - **Validated Constraints**: Real limitations that must remain (e.g., compliance requirements)
+   - **Flexible Assumptions**: Can be adjusted with right approach (e.g., "AI could draft, human reviews")
+   - **Untested Beliefs**: Need experimental validation (e.g., "users won't trust AI outputs")
+4. **Document the categorized assumptions** in the analysis section
+5. **Confirm the analysis** with the user before proceeding
+
+Work from the problem definition written in the previous step. If there is an existing
+implementation, its actual behaviour is evidence — use it to test assumptions. If there isn't one yet,
+work from the stated intent instead; don't ask what the build revealed when nothing has been built.
+
+Present assumptions as observations, not criticisms. Ask one challenging question at a time. Keep tone curious and exploratory. If user defends an assumption strongly, note it as a constraint rather than pushing back.

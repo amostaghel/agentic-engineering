@@ -1,0 +1,168 @@
+name: "Review My Code"
+status: active
+description: "review your own code changes with quality checks before requesting peer review"
+type: "premium"
+initial_state: "session_check"
+
+workout_execution_instructions: |
+  Execute this workout by following the ASD (Acquire-Shape-Deliver) pattern:
+
+  1. **Create detailed todo list**: Break down each state into specific actionable tasks based on the acquire/shape/deliver operations
+  2. **Execute sequentially**: Process states in order starting from initial_state
+  3. **Follow ASD within each state**:
+     - **Acquire**: Gather all needed data into working memory (MCP calls, file reads, user input)
+     - **Shape**: Transform and process data within working memory (prompt execution, conditions, calculations)
+     - **Deliver**: Persist results from working memory (file writes, MCP updates, user output)
+  4. **Validate with user**: Use user_context fields to confirm progress and validate outputs
+  5. **Handle errors**: Follow on_error strategies and required flags for robust execution
+  6. **Track progress**: Log activities as specified in logistics sections
+  7. **Transition states**: Move to on_success state or 'done' when complete
+
+  Each operation should store/retrieve data using the specified retention_policy to maintain proper memory management across the workout execution.
+
+states:
+  session_check:
+    goal: "Confirm current branch and issue number"
+    acquire:
+      - operation: bash_command
+        retention_policy:
+          read_from: persistent
+          write_to: working
+        command: "git rev-parse --abbrev-ref HEAD"
+        store_as: "current_branch"
+        instruction: "Get current branch name."
+      - operation: bash_command
+        retention_policy:
+          read_from: persistent
+          write_to: working
+        command: 'BASE=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed "s|^origin/||"); if [ -z "$BASE" ]; then for b in main master; do git show-ref --verify --quiet refs/remotes/origin/$b && BASE=$b && break; done; fi; echo "$BASE"'
+        store_as: "base_branch"
+        instruction: "Get the base branch this work will merge into: the remote's default branch (origin/HEAD), else main or master. Not the branch's own upstream, which after `git push -u` is just the same branch on origin. If the result is empty or looks wrong, ask the participant which branch to review against."
+        required: true
+        on_error: fail
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: working
+        store_as: "issue_number"
+        instruction: "Extract issue number from current_branch name (look for 'issue-N' or 'feature/issue-N' pattern). If found, ask user 'Confirm: Working on issue #N?'. If not found or user says no, ask 'Which issue number are you working on?'. Store confirmed issue_number."
+      - operation: bash_command
+        retention_policy:
+          read_from: persistent
+          write_to: working
+        command: "gh issue view {{issue_number}} --json title,body,labels"
+        store_as: "issue_details"
+        instruction: "Fetch issue details."
+        required: false
+        on_error: continue
+    shape: []
+    deliver:
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: stdout
+        instruction: "✓ Reviewing code on branch '{{current_branch}}' (base: {{base_branch}}). Working on issue #{{issue_number}}."
+    user_context:
+      provides: "Issue number confirmation"
+      receives: "Current branch and issue context"
+    on_success: "rebase_and_analyze"
+
+  rebase_and_analyze:
+    goal: "Rebase on latest base branch, then analyze changes"
+    acquire:
+      - operation: bash_command
+        retention_policy:
+          read_from: persistent
+          write_to: working
+        command: "git fetch origin {{base_branch}}"
+        store_as: "fetch_result"
+        instruction: "Fetch latest base branch."
+        required: true
+        on_error: fail
+      - operation: bash_command
+        retention_policy:
+          read_from: persistent
+          write_to: working
+        command: "git rebase origin/{{base_branch}}"
+        store_as: "rebase_result"
+        instruction: "Rebase on latest base branch. If conflicts occur, workout will fail and user must resolve them before continuing."
+        required: true
+        on_error: fail
+      - operation: bash_command
+        retention_policy:
+          read_from: working
+          write_to: working
+        command: "git diff origin/{{base_branch}}..HEAD"
+        store_as: "full_diff"
+        instruction: "Get complete diff for this branch only."
+    shape: []
+    deliver:
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: stdout
+        instruction: "✓ Rebased on latest {{base_branch}}. Ready to review changes."
+    user_context:
+      provides: "None"
+      receives: "Rebase confirmation and summary of branch changes"
+    on_success: "review_code_quality"
+
+  review_code_quality:
+    goal: "Review code against quality criteria and generate review report"
+    acquire:
+      - operation: read_file
+        path: "guidelines/code_review_guidelines.md"
+        store_as: "review_guidelines"
+        required: true
+        instruction: "These are the code review guidelines - review criteria and report structure. Bundled as static plugin content (guidelines/) rather than a per-project file, since they're centrally maintained reference material, not something participants edit."
+      - operation: read_file
+        path: "guidelines/coding_guidelines.md"
+        store_as: "coding_guidelines"
+        required: true
+        instruction: "These are the coding guidelines - style conventions and architectural principles."
+      - operation: read_file
+        path: "guidelines/testing_guidelines.md"
+        store_as: "testing_guidelines"
+        required: true
+        instruction: "These are the testing guidelines - test patterns and best practices."
+      - operation: task
+        retention_policy:
+          read_from: working
+          write_to: working
+        store_as: "code_review"
+        instruction: "Use sub-agent to review code changes. Sub-agent should: 1) Review full_diff file by file against ALL three guideline documents: review_guidelines (review areas and report structure), coding_guidelines (style and architectural principles), and testing_guidelines (test patterns and quality). 2) Only review branch changes. 3) Generate simple bullet list of issues found and suggestions for improvements 4) Check alignment with issue_details acceptance criteria if available."
+    shape: []
+    deliver:
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: stdout
+        instruction: "Display review report: {{code_review}}."
+    user_context:
+      provides: "None"
+      receives: "Comprehensive code review report"
+    on_success: "done"
+
+  done:
+    goal: "Review complete"
+    acquire: []
+    shape:
+      - operation: prompt_execution
+        instruction: |
+          Output exactly this text, nothing else:
+          ==============================
+          ====== REVIEW MY CODE: FINISHED
+          ==============================
+        retention_policy:
+          read_from: working
+          write_to: working
+    deliver:
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: stdout
+        instruction: "Self-review complete for issue #{{issue_number}} on branch '{{current_branch}}'.\n\nIterate on review comments and apply fixes until you're satisfied with the changes. When ready to push, commit your changes (pre-commit hooks will check lint/typecheck; pre-push hooks will run tests/build)."
+    user_context:
+      provides: "None"
+      receives: "Completion summary and next steps"
+    on_success: "done"

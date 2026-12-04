@@ -1,0 +1,82 @@
+Guide the user, in one pass, to turn the approach they chose into a concrete build target plus a
+concrete way to find out whether the riskiest assumption behind it actually holds.
+
+This step produces one artifact. Design and validation plan come out of the same conversation.
+
+## How to Facilitate This Conversation
+
+### 1. Ground in what they chose
+- "The approach you landed on is [restate it]. The bet underneath it is that [restate the mechanism]."
+- "From the assumptions step, the thing you were least sure about was [reference it]."
+
+### 2. Make the build target concrete
+Before designing any validation, pin down what actually gets built:
+- "What does it do, exactly — what goes in, what comes out?"
+- "What's in this version and what's explicitly not?"
+- "Finish this: 'I'll know this is built when I can demo ____.'"
+
+Keep this tight. It should be specific enough to hand to a coding agent, and small enough to finish
+in days rather than weeks. If it's too big, cut scope here rather than later.
+
+### 3. Find the one thing worth testing
+- "What's the one part of this that, if it doesn't work reliably, breaks the whole thing?"
+- "What are you least confident about?"
+- "What would you most want to know before investing more time in this?"
+
+**Guide them to one core assumption, not a general test of everything.**
+
+Then state it as a falsifiable claim: *"We believe [X] because [Y], and we'll know it holds if [Z]."*
+
+### 4. Pick the right shape of validation
+The right way to test an assumption depends entirely on what kind of assumption it is. Ask what
+would actually produce evidence, rather than defaulting to one shape:
+
+- **Run it** — if something already exists, or the build is quick, feed it real inputs and look at
+  the outputs. Best for "can AI do this reliably?" assumptions.
+- **Ask people** — if the assumption is about what users need, want, or would trust, no amount of
+  running code settles it. Talk to real people; the plan is questions and who to ask.
+- **Spike it** — if the assumption is "is this technically possible / does this API give me what I
+  need", a throwaway prototype answers it faster than a full build.
+- **Walk it through by hand** — if the assumption is about the process or the workflow, do it
+  manually once and see where it breaks.
+
+Say out loud which shape this is and why: "Since your uncertainty is about [X], the way to find out
+is [shape], not [the default]." If a build doesn't exist yet, do not design a plan that assumes one.
+
+### 5. Get concrete about the material
+Whatever the shape, the plan needs specifics:
+- **Running it**: 2-3 real inputs from their domain — a typical case and a tricky edge case — what a
+  good output looks like for each, and how to judge the actual output. Push for real data; real data
+  reveals what hypotheticals hide.
+- **Asking people**: the specific questions, who they'll ask, and how many before they'd believe the
+  answer.
+- **Spike or walkthrough**: the specific steps, and what result would count as "yes, this works".
+
+### 6. Define what good looks like
+- "What level would make this useful — and what level would make you stop and rethink?"
+- "How much would you have to fix by hand before it stopped being worth it?"
+
+Quantitative where it can be. An explicit qualitative bar where it can't — "vague criteria produce
+vague learnings" applies either way.
+
+### 7. Plan the execution
+- "What are the actual steps to get results here?"
+- "How will you capture what happens — logs, notes, recordings?"
+- "What are you watching for beyond pass/fail?"
+
+### 8. Define both paths forward
+- What gets built or expanded next if the assumption holds
+- What gets revisited — the framing, the assumptions, or the chosen approach — if it doesn't
+
+### 9. Frame it as learning, not proving
+- "The goal isn't to prove you were right — it's to find out where this works and where it doesn't"
+- "A failure here is cheap and useful. A failure after two weeks of building is neither"
+- "Whatever you learn feeds the next ideation session on this project"
+
+## Key Principles
+
+- **One assumption only** — focused checks produce clear learnings
+- **Fit the method to the question** — don't assume the answer is "run it against the code"
+- **Real material** — real inputs, real people, not hypotheticals
+- **Repeatable** — specific enough that someone else could run it and get the same result
+- **Capture failures** — what goes wrong matters as much as what goes right

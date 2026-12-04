@@ -1,0 +1,247 @@
+---
+name: AI Agent Ideation
+status: active
+description: frame the change I want to make, explore how to build it, and plan how to validate it
+workout_execution_instructions: |
+  Execute this workout by following the ASD (Acquire-Shape-Deliver) pattern:
+
+  1. **Create detailed todo list**: Break down each state into specific actionable tasks based on the acquire/shape/deliver operations
+  2. **Execute sequentially**: Process states in order starting from initial_state
+  3. **Validate with user**: Use user_context fields to confirm progress and validate outputs
+  4. **Handle errors**: Follow on_error strategies and required flags for robust execution
+  5. Keep the tone conversational and collaborative. Explain briefly why each question matters to make this educational.
+  6. **Use Socratic questioning**: Don't prescribe problem definitions, solution approaches, or assumptions - guide them to discover insights about their process and automation opportunities through structured inquiry.
+  7. If they ask you to define their problem or design their solution for them, remind them that the goal is to help them think through their specific process and discover automation opportunities, not to do the analysis for them.
+  8. **Conversational thought partnership**: Engage as a thought partner in natural conversation rather than conducting interviews - present one thought or insight at a time to avoid overwhelming the user, letting insights emerge through collaborative exploration.
+  9. **Discovery-step misses are expected**: acquire steps that search for prior context by content (rather than reading one fixed file) may legitimately find nothing, even when `required: false` - that is not an error. Read the most relevant matching file in full before using it, rather than relying on the matched snippet alone. Before treating something as missing, check whether it's already present in this conversation's context from earlier in the session; only ask the participant directly if it's genuinely absent from both the search results and the conversation.
+  10. **This workout is repeatable, and adapts to what already exists**: It is run once per feature or change - the first time on the project idea and starting autonomy level that came out of orientation, and again for every subsequent change. `prior_implementation_data` is loaded in `frame_the_problem` and persists in working memory for all subsequent states. If it shows a real implementation, work reflectively: ground the problem framing, the assumptions, and the options in what already exists and how it actually behaves. If it is empty, work generatively: frame the change forward from the stated idea, and never ask what building taught them or what their existing implementation does - there is nothing built yet, and asking makes the workout feel broken. Do not ask the participant to classify themselves; infer which situation you are in and adapt.
+  11. **Scope to one change at a time**: Each run covers a single feature or change. If the participant starts describing their whole roadmap, pull them back to the piece in front of them - the next thing gets its own run of this workout.
+  12. **Namespace every artifact by feature_slug**: this workout is re-run for every change, so nothing it writes can use a fixed filename shared across runs - that would let the 2nd run silently overwrite or garble the 1st. `feature_slug` is generated once in `frame_the_problem` and referenced via `{{feature_slug}}` in every subsequent state's output path. Never write to `reports/problem_definition.md` or `specs/spec.md` directly (no subfolder) - always under the `{{feature_slug}}/` subdirectory the templates specify.
+
+initial_state: frame_the_problem
+states:
+  frame_the_problem:
+    goal: "Frame the change they want to make - the gap it closes, for whom, and what success looks like"
+    acquire:
+      - operation: bash_command
+        command: "grep -rinE 'project idea|background|bootcamp goal|learning goal|current project|project status' reports/ 2>/dev/null | head -40"
+        instruction: "Discover their project idea, background, bootcamp goals, and current project status wherever prior workouts recorded them - not a full profile dump. Handed off from the orientation workout, so the exact filename is not guaranteed."
+        store_as: "profile_data"
+        required: false
+        retention_policy:
+          read_from: persistent
+          write_to: working
+      - operation: bash_command
+        command: "grep -rinE 'what to build|what it does|feature spec|experiment plan|core capabilit|what was built|demo walkthrough|autonomy level' specs/ reports/ 2>/dev/null | head -60"
+        instruction: "Discover whether anything has already been built or specced on this project, and what starting autonomy level the participant chose in orientation - prior feature specs, validation plans, build notes, demo walkthroughs. Search by content rather than assuming a filename. Finding nothing is a normal, expected outcome on a first run: it means nothing has been built yet, and the workout runs generatively instead of reflectively (see the repeatability instruction and the reflection branch in the done state)."
+        store_as: "prior_implementation_data"
+        required: false
+        retention_policy:
+          read_from: persistent
+          write_to: working
+      - operation: read_file
+        path: "step1_problem_framing_prompt.txt"
+        store_as: "problem_framing_prompt"
+        required: true
+      - operation: read_file
+        path: "persist_content_prompt.txt"
+        template: "step1_output_template.yaml"
+        store_as: "persist_content_prompt"
+        required: false
+    shape:
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: working
+        prompt_source: "problem_framing_prompt"
+        store_as: "problem_definition_content"
+        required: true
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: working
+        store_as: "feature_slug"
+        required: true
+        instruction: "Generate a short kebab-case slug (2-4 words) summarizing this change, e.g. 'add-slack-notifications' or 'first-mvi-support-triage-bot'. This namespaces every artifact this run of the workout writes, so it must be stable for the rest of this session and distinct enough from any prior feature's slug that a later ideation run won't collide with it - check prior_implementation_data for slugs already in use under reports/ and specs/ before finalizing."
+    deliver:
+      - operation: prompt_execution
+        prompt_source: "persist_content_prompt"
+        store_as: "persist_content_result"
+        retention_policy:
+          read_from: working
+          write_to: persistent
+    user_context:
+      provides: "the change or feature they want to make, who it is for, how it is handled today, and - if something is already built - how that behaves in practice"
+      receives: "a structured problem definition for this one change: the gap between current and desired state, friction points, constraints, and success criteria"
+      validates: "Does this capture the change you want to make, and why it matters?"
+    on_success: challenge_your_assumptions
+
+  challenge_your_assumptions:
+    goal: "Identify and test process assumptions using assumption validation methods"
+    acquire:
+      - operation: bash_command
+        command: "grep -rinE 'problem statement|current process|current state|constraint|must stay|friction point' reports/{{feature_slug}}/ 2>/dev/null | head -40"
+        instruction: "Discover the problem statement for this change, how the work is handled today, and any constraints that must stay in place - written earlier in this workout or a prior session. Do not assume a completed implementation exists; if one does, its actual behaviour is evidence for testing assumptions, and if it does not, work from the stated intent."
+        store_as: "problem_data"
+        required: true
+        retention_policy:
+          read_from: persistent
+          write_to: working
+      - operation: read_file
+        path: "step2_assumption_challenging_prompt.txt"
+        store_as: "assumption_challenging_prompt"
+        required: true
+      - operation: read_file
+        path: "persist_content_prompt.txt"
+        template: "step2_output_template.yaml"
+        store_as: "persist_content_prompt"
+        required: false
+    shape:
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: working
+        prompt_source: "assumption_challenging_prompt"
+        store_as: "assumptions_analysis_content"
+        required: true
+    deliver:
+      - operation: prompt_execution
+        prompt_source: "persist_content_prompt"
+        store_as: "persist_content_result"
+        retention_policy:
+          read_from: working
+          write_to: persistent
+    user_context:
+      provides: "their validation of identified assumptions and defense of constraints"
+      receives: "categorized assumptions: validated constraints that must stay in place vs flexible beliefs that can be questioned"
+      validates: "Are these the right assumptions to question?"
+    on_success: diverge_and_select
+
+  diverge_and_select:
+    goal: "Open up the different ways this change could be built, then converge on one in the same conversation"
+    acquire:
+      - operation: bash_command
+        command: "grep -rinE 'problem statement|assumption|validated constraint|belief to test|success criteria' reports/{{feature_slug}}/ 2>/dev/null | head -40"
+        instruction: "Discover the problem statement for this change plus the assumptions analysis - validated constraints and flexible beliefs that any option must respect."
+        store_as: "problem_analysis_data"
+        required: true
+        retention_policy:
+          read_from: persistent
+          write_to: working
+      - operation: read_file
+        path: "step3_diverge_and_select_prompt.txt"
+        store_as: "diverge_and_select_prompt"
+        required: true
+      - operation: read_file
+        path: "persist_content_prompt.txt"
+        template: "step3_output_template.yaml"
+        store_as: "persist_content_prompt"
+        required: false
+    shape:
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: working
+        prompt_source: "diverge_and_select_prompt"
+        store_as: "selected_solution_content"
+        required: true
+    deliver:
+      - operation: prompt_execution
+        prompt_source: "persist_content_prompt"
+        store_as: "persist_content_result"
+        retention_policy:
+          read_from: working
+          write_to: persistent
+    user_context:
+      provides: "their reactions to each option - what they like, what bothers them, and which one they find themselves arguing for - plus feasibility constraints"
+      receives: "3+ genuinely different ways to build this change, and one chosen approach with its logic, human touchpoints, scope boundaries, and a note on what the rejected options offered"
+      validates: "Do these options cover the real range of ways to do this, and is the one you picked the right first move?"
+    on_success: design_and_validate
+
+  design_and_validate:
+    goal: "Turn the chosen approach into a concrete build target plus a plan to validate its riskiest assumption"
+    acquire:
+      - operation: bash_command
+        command: "grep -rinE 'selected solution|chosen|solution logic|human touchpoint|scope boundar|success metric|assumption' reports/{{feature_slug}}/ 2>/dev/null | head -40"
+        instruction: "Discover the chosen approach - its logic, scope boundaries, human touchpoints, and success metrics - together with the assumptions it rests on, to ground both the build target and the validation plan."
+        store_as: "solution_design_data"
+        required: true
+        retention_policy:
+          read_from: persistent
+          write_to: working
+      - operation: read_file
+        path: "step4_design_and_validate_prompt.txt"
+        store_as: "design_and_validate_prompt"
+        required: true
+      - operation: read_file
+        path: "persist_content_prompt.txt"
+        template: "step4_output_template.yaml"
+        store_as: "persist_content_prompt"
+        required: false
+      - operation: read_file
+        path: "persist_content_prompt.txt"
+        template: "step4_spec_output_template.yaml"
+        store_as: "persist_content_spec_prompt"
+        required: true
+    shape:
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: working
+        prompt_source: "design_and_validate_prompt"
+        store_as: "experiment_plan_content"
+        required: true
+      - operation: prompt_execution
+        retention_policy:
+          read_from: working
+          write_to: working
+        store_as: "build_committed"
+        required: true
+        instruction: "Decide whether this round commits to building something now, based on the chosen approach and validation shape just discussed: true if the validation approach involves running inputs through an existing or newly built implementation (or the approach otherwise calls for building as the immediate next step); false if validation is purely observational/conversational with no build yet (talking to real people, a manual walkthrough, a paper spike). If genuinely unclear, ask the participant directly: 'are we building something this round, or just testing whether we should first?'"
+    deliver:
+      - operation: prompt_execution
+        prompt_source: "persist_content_prompt"
+        store_as: "persist_content_result"
+        retention_policy:
+          read_from: working
+          write_to: persistent
+      - operation: prompt_execution
+        prompt_source: "persist_content_spec_prompt"
+        store_as: "persist_content_spec_result"
+        required: false
+        instruction: "Follow this template's own write_condition. Only write specs/{{feature_slug}}/spec.md if build_committed is true; otherwise skip this deliver step entirely and say nothing was written here - do not create an empty or placeholder spec.md."
+        retention_policy:
+          read_from: working
+          write_to: persistent
+      - operation: prompt_execution
+        store_as: "issue_handoff_result"
+        required: false
+        instruction: "Only do this when build_committed is true (spec.md was written). Offer to turn specs/{{feature_slug}}/spec.md into a GitHub issue so /begin-coding can pick it up (its intake state runs `gh issue list`). Ask the participant first. If this folder is a git repo with a GitHub remote and `gh auth status` succeeds, create it with `gh issue create --title <short title from the spec> --body-file specs/{{feature_slug}}/spec.md` and show them the issue URL. If there is no GitHub remote or gh is not signed in, say so and tell them to create the issue by hand from specs/{{feature_slug}}/spec.md before running /begin-coding. If build_committed is false, skip this entirely and say nothing was handed off - there is nothing to build yet."
+        retention_policy:
+          read_from: working
+          write_to: persistent
+    user_context:
+      provides: "real material from their domain - inputs, users to talk to, or the steps to walk through - and their judgement on what would count as a good enough result"
+      receives: "a validation plan sized to the assumption it tests - running inputs through an implementation, talking to real people, a spike, or a manual walkthrough, whichever actually settles the question - plus, if this round commits to building something, a standalone feature spec ready to hand to begin-coding, and a clear next step to turn it into a GitHub issue"
+      validates: "Will the validation plan actually tell you whether your core assumption holds - and if you're building this round, is the spec specific enough to start on, and do you know to turn it into a GitHub issue and run /begin-coding next?"
+    on_success: done
+
+  done:
+    goal: "The ideation session is complete. You now have a build target for this change and a plan to validate it."
+    acquire:
+      - operation: set_value
+        store_as: "cool_down_prompt"
+        value: "Ask the participant this reflection question, then end the session. Do not persist or recap anything. If this session was grounded in an implementation that already exists (prior_implementation_data showed real build or spec content, not just an incidental keyword match), say: 'Take a moment to reflect on what working on top of what you already built taught you: coming in, what did you think this change was about? How did looking at what already exists change your understanding — of the problem, the user, or what AI can and can't do? What assumption got most challenged, and what does that mean for the plan you just wrote?' Otherwise (nothing built yet — this is a plan, not a retrospective), say: 'Take a moment to reflect on how your thinking about this change shifted: coming in, what did you imagine building? What did the options you considered but rejected teach you? What are you least sure about going into the build?' Either way, add: 'It seems like <insert brief summary of what you observed about their thinking here and offer to use that if they don't want to type more>.'"
+    shape: []
+    deliver:
+      - operation: prompt_execution
+        prompt_source: "cool_down_prompt"
+        store_as: "cool_down_result"
+        retention_policy:
+          read_from: working
+          write_to: persistent
+    user_context:
+      provides: "Reflection on this ideation session"
+      receives: "Summary of what to build next, how it will be validated, and a reminder that this workout gets re-run for the next change"
+      validates: "Do you know what to build next, how you'll check whether it works, and what the result would tell you?"
+    on_success: "done"
